@@ -235,7 +235,7 @@ public class SimplePlayerController : MonoBehaviour
         }
     }
 
-    public void SetGravityOrientation(RoomGravityOrientation orientation)
+    public void SetGravityOrientation(RoomGravityOrientation orientation, bool immediate = false)
     {
         gravityDirection = GravityEventManager.GetGravityVector(orientation);
         Vector3 targetUp = -gravityDirection;
@@ -250,6 +250,15 @@ public class SimplePlayerController : MonoBehaviour
         else
         {
             targetGravityBasis = Quaternion.FromToRotation(Vector3.up, targetUp);
+        }
+
+        if (immediate)
+        {
+            gravityBasis = targetGravityBasis;
+            verticalRotation = 0f;
+            transform.rotation = gravityBasis * Quaternion.Euler(0f, yawAngle, 0f);
+            if (cameraPivot != null) cameraPivot.localRotation = Quaternion.identity;
+            velocity = Vector3.zero;
         }
 
         // En gravedad lateral, usar cápsula esférica (height = radius * 2) para evitar enganches en paredes/techos

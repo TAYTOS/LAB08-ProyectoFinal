@@ -328,15 +328,15 @@ public class AnxietyManager : MonoBehaviour
     void Update()
     {
         // Forzar detección inicial o actualización continua si el jugador cambió de cuarto o capa vertical
-        if (currentRoom == null || Mathf.Abs(transform.position.y - currentRoom.floorElevation) > 3.2f || !currentRoom.ContainsMovementPoint(transform.position, -1.5f))
+        if (currentRoom == null || !currentRoom.ContainsMovementPoint(transform.position, -0.35f))
         {
-            Collider[] hits = Physics.OverlapSphere(transform.position + Vector3.up * 0.5f, 2.2f);
+            Collider[] hits = Physics.OverlapSphere(transform.position + Vector3.up * 0.5f, 0.55f);
             RoomData found = null;
             float bestDistSq = float.MaxValue;
             foreach (var h in hits) {
                 RoomData rd = h.GetComponent<RoomData>() ?? h.GetComponentInParent<RoomData>();
-                if (rd != null && Mathf.Abs(transform.position.y - rd.floorElevation) <= 3.2f) {
-                    float d = (rd.FloorCenter - transform.position).sqrMagnitude;
+                if (rd != null && rd.ContainsMovementPoint(transform.position, -0.25f)) {
+                    float d = (rd.MovementBounds.center - transform.position).sqrMagnitude;
                     if (d < bestDistSq) { bestDistSq = d; found = rd; }
                 }
             }

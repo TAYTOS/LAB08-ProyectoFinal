@@ -21,13 +21,15 @@ public class FantasmitaProtector : MonoBehaviour
     public float wanderStrength = 0.85f;
     public float sisterSwapDistance = 3.5f;
 
-    [Header("Orientación y Visibilidad Aleatoria")]
+    [Header("Orientación y Opacidad Aleatoria (0.2 - 1.0)")]
     public float orientationChangeMin = 6f;
     public float orientationChangeMax = 14f;
     public float visibleMinDuration = 3f;
     public float visibleMaxDuration = 6.5f;
-    public float invisibleMinDuration = 2f;
-    public float invisibleMaxDuration = 5f;
+    public float translucentMinDuration = 2f;
+    public float translucentMaxDuration = 5f;
+    [Range(0.2f, 1f)] public float minOpacity = 0.2f;
+    [Range(0.2f, 1f)] public float maxOpacity = 1.0f;
 
     public List<Vector3> loopWaypoints = new List<Vector3>();
     private int currentWaypointIndex = 0;
@@ -37,8 +39,11 @@ public class FantasmitaProtector : MonoBehaviour
     private Quaternion currentOrientationOffset = Quaternion.identity;
 
     private float visibilityTimer;
-    private bool isVisible = true;
+    private bool isFullyVisible = true;
+    private float currentOpacity = 1f;
+    private float targetOpacity = 1f;
     private Renderer[] renderers;
+    private readonly List<Material> ghostMaterials = new List<Material>();
     private EnemyHealth health;
     private bool spawnedCorruptedOnDeath = false;
 
@@ -91,7 +96,10 @@ public class FantasmitaProtector : MonoBehaviour
         }
         health.OnDeath += HandleDeathSpawnCorrupted;
 
-        isVisible = true;
+        isFullyVisible = true;
+        currentOpacity = maxOpacity;
+        targetOpacity = maxOpacity;
+        PrepareTransparentMaterials();
         visibilityTimer = Random.Range(visibleMinDuration, visibleMaxDuration);
         nextOrientationChange = Time.time + Random.Range(orientationChangeMin, orientationChangeMax);
     }
@@ -169,16 +177,18 @@ public class FantasmitaProtector : MonoBehaviour
     {
         if (Time.timeScale <= 0f) return;
 
-        // 1. Visibilidad aleatoria por unos cuantos segundos
+        // 1. Opacidad espectral aleatoria entre 0.2 y 1.0 (nunca completamente invisible)
         visibilityTimer -= Time.deltaTime;
         if (visibilityTimer <= 0f)
         {
-            isVisible = !isVisible;
-            visibilityTimer = isVisible
+            isFullyVisible = !isFullyVisible;
+            visibilityTimer = isFullyVisible
                 ? Random.Range(visibleMinDuration, visibleMaxDuration)
-                : Random.Range(invisibleMinDuration, invisibleMaxDuration);
-            SetRenderersVisible(isVisible);
+                : Random.Range(translucentMinDuration, translucentMaxDuration);
+            targetOpacity = isFullyVisible ? maxOpacity : Random.Range(minOpacity, 0.45f);
         }
+        currentOpacity = Mathf.MoveTowards(currentOpacity, targetOpacity, Time.deltaTime * 1.1f);
+        ApplyOpacity(Mathf.Clamp(currentOpacity, minOpacity, maxOpacity));
 
         // 2. Cambiar orientación libremente a su antojo (sin gravedad)
         if (Time.time >= nextOrientationChange)
@@ -250,13 +260,59 @@ public class FantasmitaProtector : MonoBehaviour
         sister.swapCooldownUntil = Time.time + 10f;
     }
 
-    void SetRenderersVisible(bool visible)
+    void PrepareTransparentMaterials()
     {
+        ghostMaterials.Clear();
         if (renderers == null) return;
         for (int i = 0; i < renderers.Length; i++)
         {
-            if (renderers[i] != null && renderers[i].GetComponentInParent<Canvas>() == null)
-                renderers[i].enabled = visible;
+            Renderer r = renderers[i];
+            if (r == null || r.GetComponentInParent<Canvas>() != null) continue;
+            r.enabled = true;
+            Material[] mats = r.materials;
+            for (int m = 0; m < mats.Length; m++)
+            {
+                Material mat = mats[m];
+                if (mat == null) continue;
+                ConfigureMaterialTransparent(mat);
+                ghostMaterials.Add(mat);
+            }
+        }
+    }
+
+    public static void ConfigureMaterialTransparent(Material mat)
+    {
+        if (mat == null) return;
+        if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+        if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+        if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if (mat.HasProperty("_ZWrite")) mat.SetInt("_ZWrite", 0);
+        mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        mat.DisableKeyword("_ALPHATEST_ON");
+        mat.EnableKeyword("_ALPHABLEND_ON");
+        mat.SetOverrideTag("RenderType", "Transparent");
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+    }
+
+    void ApplyOpacity(float alpha)
+    {
+        for (int i = 0; i < ghostMaterials.Count; i++)
+        {
+            Material mat = ghostMaterials[i];
+            if (mat == null) continue;
+            if (mat.HasProperty("_BaseColor"))
+            {
+                Color c = mat.GetColor("_BaseColor");
+                c.a = alpha;
+                mat.SetColor("_BaseColor", c);
+            }
+            if (mat.HasProperty("_Color"))
+            {
+                Color c = mat.color;
+                c.a = alpha;
+                mat.color = c;
+            }
         }
     }
 

@@ -144,7 +144,7 @@ public class RoomData : MonoBehaviour
     {
         Bounds bounds = MovementBounds;
         float margin = Mathf.Max(0f, padding);
-        float verticalTolerance = 2.4f; // Holgura para saltos, micro-desniveles y descalce de suelo
+        float verticalTolerance = 0.35f; // Holgura justa sin invadir la capa superior o inferior
         return point.x >= bounds.min.x + margin && point.x <= bounds.max.x - margin
             && point.z >= bounds.min.z + margin && point.z <= bounds.max.z - margin
             && point.y >= bounds.min.y - verticalTolerance && point.y <= bounds.max.y + verticalTolerance;

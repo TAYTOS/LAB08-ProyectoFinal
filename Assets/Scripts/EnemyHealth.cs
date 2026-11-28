@@ -10,7 +10,7 @@ public class EnemyHealth : MonoBehaviour
     [SerializeField] private float currentHealth;
 
     [Header("Barra de Vida Flotante")]
-    public bool mostrarBarraDeVida = true;
+    public bool mostrarBarraDeVida = false;
     public float alturaBarra = 2.1f;
     public float distanciaVisibilidadBarra = 18f;
 
@@ -58,13 +58,8 @@ public class EnemyHealth : MonoBehaviour
             initialScale = transform.localScale;
             initialScaleCaptured = true;
         }
-        if (mostrarBarraDeVida)
-        {
-            CrearBarraDeVidaMundo();
-        }
-        ActualizarBarraDeVida();
-        if (healthBarCanvasObj != null && currentHealth >= maxHealth)
-            healthBarCanvasObj.SetActive(false);
+        // Barras de vida flotantes deshabilitadas globalmente
+        mostrarBarraDeVida = false;
     }
 
     void OnEnable()

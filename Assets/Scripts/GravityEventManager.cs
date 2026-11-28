@@ -337,15 +337,15 @@ public class GravityEventManager : MonoBehaviour
         CurrentOrientation = orientation;
         BaseOrientation = orientation;
         ActiveEventType = GravityEventType.AbsolutoEfectivo;
-        ApplyPhysicsAndPlayer(orientation);
+        ApplyPhysicsAndPlayer(orientation, true);
     }
 
-    void ApplyPhysicsAndPlayer(RoomGravityOrientation orientation)
+    void ApplyPhysicsAndPlayer(RoomGravityOrientation orientation, bool immediate = false)
     {
         Physics.gravity = GetGravityVector(orientation) * worldGravityStrength;
         if (SimplePlayerController.Instance != null)
         {
-            SimplePlayerController.Instance.SetGravityOrientation(orientation);
+            SimplePlayerController.Instance.SetGravityOrientation(orientation, immediate);
         }
         OnGravityChanged?.Invoke(orientation, ActiveEventType);
     }
