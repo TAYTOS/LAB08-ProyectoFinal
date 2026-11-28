@@ -63,7 +63,7 @@ public class AnxietyManager : MonoBehaviour
     public RoomData CurrentRoom => currentRoom;
     public int QuickExitCount { get; private set; }
     public string LastFearReason { get; private set; }
-    public float quickExitSeconds = 3f;
+    public float quickExitSeconds = 1.2f;
     public float gazeGraceSeconds = 2f;
     private readonly Dictionary<RoomData, float> enteredRooms = new Dictionary<RoomData, float>();
     private float lastQuickExit = -10f;
@@ -109,9 +109,9 @@ public class AnxietyManager : MonoBehaviour
         if (room == null || !enteredRooms.TryGetValue(room, out float enteredAt)) return;
         enteredRooms.Remove(room);
         if (room.archetype != RoomArchetype.SafeRoom && Time.time - enteredAt <= quickExitSeconds
-            && Time.time - lastQuickExit >= 5f)
+            && Time.time - lastQuickExit >= 8f)
         {
-            AddAnxiety(maxAnxiety * 0.18f);
+            AddAnxiety(maxAnxiety * 0.10f);
             QuickExitCount++;
             LastFearReason = "Retirada rápida de una habitación";
             lastQuickExit = Time.time;

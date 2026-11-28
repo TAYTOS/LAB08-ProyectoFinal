@@ -59,8 +59,8 @@ public class SimplePlayerController : MonoBehaviour
     private Vector3 lastSafePosition;
 
     [Header("Esfuerzo Persistente e Hiperventilación")]
-    public float sprintEffortThreshold = 2.5f;
-    public float sprintAnxietyPerSecond = 6f;
+    public float sprintEffortThreshold = 6.5f;
+    public float sprintAnxietyPerSecond = 3.5f;
     public float hyperventilationThreshold = 0.6f;
 
     private float continuousSprintTime = 0f;

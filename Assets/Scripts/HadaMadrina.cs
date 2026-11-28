@@ -50,6 +50,12 @@ public class HadaMadrina : MonoBehaviour
     private bool isRandomlyVisible = true;
     private Vector3 lastPlayerPos;
     private Vector3 estimatedPlayerVel;
+    private Vector3 smoothedSteer;
+    private float noiseSeedX;
+    private float noiseSeedY;
+    private float noiseSeedZ;
+    private float cruiseSpeedFactor = 1f;
+    private float orbitSense = 1f;
 
     // Estado global del buff de 25 hadas en un radio de 5 metros alrededor del jugador
     public static int PlayerNearbyFairyCount { get; private set; }
@@ -134,6 +140,11 @@ public class HadaMadrina : MonoBehaviour
         fairyLight.range = baseLightRange;
 
         Velocity = Random.onUnitSphere * (maxSpeed * 0.4f);
+        noiseSeedX = Random.Range(0f, 500f);
+        noiseSeedY = Random.Range(0f, 500f);
+        noiseSeedZ = Random.Range(0f, 500f);
+        cruiseSpeedFactor = Random.Range(0.76f, 1.14f);
+        orbitSense = Random.value < 0.5f ? 1f : -1f;
         isRandomlyVisible = Random.value < 0.65f;
         visibilityTimer = Random.Range(2.5f, 6f);
         if (fairyRenderer != null) fairyRenderer.enabled = isRandomlyVisible;
@@ -291,19 +302,45 @@ public class HadaMadrina : MonoBehaviour
         }
 
         Vector3 steer = Vector3.zero;
+        Vector3 upRef = SimplePlayerController.Instance != null ? SimplePlayerController.Instance.CurrentUpDirection : Vector3.up;
+
+        // Cadencia orgánica de impulso y planeo con Perlin Noise (evita velocidad mecánica constante)
+        float t = Time.time;
+        float glideWave = Mathf.PerlinNoise(noiseSeedX + t * 0.35f, noiseSeedY);
+        float desiredCruise = maxSpeed * cruiseSpeedFactor * Mathf.Lerp(0.55f, 1.05f, glideWave);
+
         if (neighbors > 0)
         {
+            // 1. Separación proporcional cuadrática (suave al borde, firme si están muy pegadas, sin vibración)
             if (sepSum.sqrMagnitude > 0.0001f)
-                steer += (sepSum.normalized * maxSpeed - Velocity) * separationWeight;
+            {
+                float sepMag = Mathf.Clamp01(sepSum.magnitude);
+                steer += sepSum.normalized * (maxSteerForce * 0.85f * sepMag * separationWeight);
+            }
 
+            // 2. Alineación fluida hacia la velocidad promedio de la manada
             Vector3 avgVel = alignSum / neighbors;
-            if (avgVel.sqrMagnitude > 0.0001f)
-                steer += (avgVel.normalized * maxSpeed - Velocity) * alignmentWeight;
+            if (avgVel.sqrMagnitude > 0.01f)
+            {
+                Vector3 desiredAlign = Vector3.ClampMagnitude(avgVel, desiredCruise);
+                steer += (desiredAlign - Velocity) * (alignmentWeight * 0.85f);
+            }
 
+            // 3. Cohesión tipo "Arrive" (zona muerta suave cerca del centroide) + ligera órbita envolvente
             Vector3 center = cohSum / neighbors;
             Vector3 toCenter = center - pos;
-            if (toCenter.sqrMagnitude > 0.01f)
-                steer += (toCenter.normalized * maxSpeed - Velocity) * cohesionWeight;
+            float distCenter = toCenter.magnitude;
+            if (distCenter > 0.25f)
+            {
+                Vector3 dirCenter = toCenter / distCenter;
+                float arriveWeight = Mathf.Clamp01((distCenter - 1.5f) / 4.2f);
+                steer += (dirCenter * (desiredCruise * arriveWeight) - Velocity * 0.25f) * (cohesionWeight * 0.9f);
+
+                // Componente tangencial/orbital sutil para describir curvas mágicas en vez de ir en línea recta y rebotar
+                Vector3 tangent = Vector3.Cross(dirCenter, upRef);
+                if (tangent.sqrMagnitude < 0.01f) tangent = Vector3.Cross(dirCenter, Vector3.right);
+                steer += tangent.normalized * (orbitSense * 1.15f * Mathf.Clamp01(1f - distCenter / neighborRadius));
+            }
         }
         else if (ActiveHadas.Count > 1)
         {
@@ -319,38 +356,73 @@ public class HadaMadrina : MonoBehaviour
             }
             if (closest != null)
             {
-                steer += ((closest.transform.position - pos).normalized * maxSpeed - Velocity) * 0.9f;
+                Vector3 toClosest = closest.transform.position - pos;
+                if (toClosest.sqrMagnitude > 0.01f)
+                    steer += (toClosest.normalized * desiredCruise - Velocity) * 0.75f;
             }
         }
 
-        // Evitación suave de paredes/techos/suelos
-        if (Velocity.sqrMagnitude > 0.01f && Physics.SphereCast(pos, 0.22f, Velocity.normalized, out RaycastHit hit, 1.1f, ~0, QueryTriggerInteraction.Ignore))
+        // 4. Evasión anticipada de paredes/techos/columnas con 5 sensores en abanico 3D (desvío tangencial suave)
+        if (Velocity.sqrMagnitude > 0.01f)
         {
-            if (hit.transform.CompareTag("Player") == false)
+            Vector3 fwd = Velocity.normalized;
+            Vector3 side = Vector3.Cross(fwd, upRef);
+            if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(fwd, Vector3.right);
+            side.Normalize();
+            Vector3 upOrtho = Vector3.Cross(side, fwd).normalized;
+
+            Vector3[] feelers = {
+                fwd,
+                (fwd + side * 0.55f).normalized,
+                (fwd - side * 0.55f).normalized,
+                (fwd + upOrtho * 0.55f).normalized,
+                (fwd - upOrtho * 0.55f).normalized
+            };
+
+            const int roomMask = 1 << 6;
+            for (int f = 0; f < feelers.Length; f++)
             {
-                steer += hit.normal * (maxSteerForce * 1.8f);
+                float probeDist = (f == 0) ? 1.65f : 1.15f;
+                if (Physics.Raycast(pos, feelers[f], out RaycastHit hit, probeDist, roomMask, QueryTriggerInteraction.Ignore))
+                {
+                    float urgency = 1f - (hit.distance / probeDist);
+                    Vector3 slide = Vector3.ProjectOnPlane(fwd, hit.normal);
+                    Vector3 avoidDir = (hit.normal + slide * 0.65f).normalized;
+                    steer += avoidDir * (maxSteerForce * 1.4f * urgency * (f == 0 ? 1.2f : 0.65f));
+                }
             }
         }
 
-        // Flotación orgánica sutil
-        steer += new Vector3(
-            Mathf.Sin(Time.time * 2.1f + GetInstanceID() * 0.13f),
-            Mathf.Cos(Time.time * 2.7f + GetInstanceID() * 0.29f),
-            Mathf.Sin(Time.time * 1.9f + GetInstanceID() * 0.41f)) * 0.8f;
+        // 5. Turbulencia orgánica 3D con Perlin Noise (corriente de aire suave en vez de senoidales repetitivas)
+        Vector3 wind = new Vector3(
+            Mathf.PerlinNoise(noiseSeedX + t * 0.55f, noiseSeedY + t * 0.25f) - 0.5f,
+            Mathf.PerlinNoise(noiseSeedY + t * 0.45f, noiseSeedZ + t * 0.30f) - 0.5f,
+            Mathf.PerlinNoise(noiseSeedZ + t * 0.50f, noiseSeedX + t * 0.20f) - 0.5f) * 2.6f;
+        steer += wind;
 
-        // Colisión real con paredes/techos/suelos (flota libremente sin gravedad pero no atraviesa muros)
+        // 6. Integración suavizada con inercia de giro y deslizamiento tangencial en contacto con muros
         steer = Vector3.ClampMagnitude(steer, maxSteerForce);
-        Velocity = Vector3.ClampMagnitude(Velocity + steer * dt, maxSpeed);
+        smoothedSteer = Vector3.Lerp(smoothedSteer, steer, dt * 5.5f);
+        Velocity += smoothedSteer * dt;
+
+        // Mantener velocidad en un rango fluido [minCruise, desiredCruise * 1.15]
+        float speed = Velocity.magnitude;
+        float minCruise = desiredCruise * 0.38f;
+        float maxNow = Mathf.Max(desiredCruise * 1.15f, maxSpeed);
+        if (speed > maxNow)
+            Velocity = Velocity * (Mathf.Lerp(speed, maxNow, dt * 4f) / speed);
+        else if (speed > 0.001f && speed < minCruise)
+            Velocity = Velocity * (Mathf.Lerp(speed, minCruise, dt * 3f) / speed);
+
         Vector3 step = Velocity * dt;
         float stepDist = step.magnitude;
-        if (stepDist > 0.0001f && Physics.SphereCast(pos, 0.22f, step / stepDist, out RaycastHit wallHit, stepDist + 0.15f, ~0, QueryTriggerInteraction.Ignore))
+        if (stepDist > 0.0001f && Physics.SphereCast(pos, 0.20f, step / stepDist, out RaycastHit wallHit, stepDist + 0.14f, 1 << 6, QueryTriggerInteraction.Ignore))
         {
-            if (!wallHit.transform.CompareTag("Player"))
-            {
-                Velocity = Vector3.Reflect(Velocity, wallHit.normal) * 0.7f;
-                transform.position = pos + wallHit.normal * 0.06f;
-                return;
-            }
+            // Deslizarse suavemente a lo largo del muro en lugar de rebotar como pelota
+            Vector3 slideVel = Vector3.ProjectOnPlane(Velocity, wallHit.normal);
+            Velocity = slideVel * 0.85f + wallHit.normal * 0.45f;
+            transform.position = pos + wallHit.normal * 0.05f + slideVel * (dt * 0.5f);
+            return;
         }
         transform.position = pos + step;
     }

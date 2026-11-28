@@ -20,14 +20,14 @@ public class ArchetypeSettings
 public class LevelProgressionSettings
 {
     [Header("Nivel 0 (Tutorial)")]
-    public int level0MapWidth = 20;
-    public int level0MapDepth = 20;
+    public int level0MapWidth = 44;
+    public int level0MapDepth = 44;
     public int level0Keynotes = 1;
     public int level0Enemies = 0; // Sin enemigos en el tutorial por defecto
 
     [Header("Nivel Base (Nivel 1 en adelante)")]
-    public int baseMapWidth = 30;
-    public int baseMapDepth = 30;
+    public int baseMapWidth = 52;
+    public int baseMapDepth = 52;
     public int baseKeynotes = 5;
     public int baseEnemies = 1;
 
@@ -298,6 +298,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         public int layerIndex = 0;       // 0 = Layer 1 (Plano base y=0)
         public RoomGravityOrientation roomOrientation = RoomGravityOrientation.Normal;
         public RoomCategory roomCategory = RoomCategory.HabitacionComun;
+        public RoomSizeTier sizeTier = RoomSizeTier.Pequena;
         public float floorElevation = 0f; // Elevación en Y del suelo
 
         // --- Atributos Estructurales (Fase 2: FinalRooms y Halls) ---
@@ -562,6 +563,13 @@ public class ProceduralLevelGenerator : MonoBehaviour
         navigationSurface = null;
         levelParent = new GameObject("Environment_Backrooms");
 
+        // Asegurar lienzo suficiente en modo 3D volumétrico para albergar habitaciones gigantescas (Almacenes/Galerías colosales)
+        if (usarGeneracion3DVolumetrica)
+        {
+            mapWidth = Mathf.Max(mapWidth, 44);
+            mapDepth = Mathf.Max(mapDepth, 44);
+        }
+
         grid = new CellType[mapWidth, mapDepth];
         for (int x = 0; x < mapWidth; x++)
             for (int z = 0; z < mapDepth; z++)
@@ -699,8 +707,11 @@ public class ProceduralLevelGenerator : MonoBehaviour
             Procedural3DArchitecture.ConstruirGeometria3D(this, plan3D, grid, levelParent.transform);
         }
         
-        // 4.6. Construir Conexiones Verticales Físicas (Rampas y Accesos entre Capas)
-        ConstruirConexionesVerticalesFisicas();
+        // 4.6. Construir rampas físicas solo en el modo legacy (en 3D Volumétrico las salas son agnósticas a la orientación y las conexiones verticales son aberturas puras)
+        if (!usarGeneracion3DVolumetrica)
+        {
+            ConstruirConexionesVerticalesFisicas();
+        }
         
         // 5. Spawn de Trampas, Llaves y zonas especiales (Start/End)
         SpawnElements();
@@ -730,7 +741,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         SpawnGlobalEntities();
     }
 
-    public bool IsWithinSafeRoomRadius(Vector3 pos, float radius = 50f)
+    public bool IsWithinSafeRoomRadius(Vector3 pos, float radius = 20f)
     {
         if (leafNodes == null) return false;
         float rSq = radius * radius;
@@ -766,7 +777,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 node.floorElevation + 0.5f,
                 (s.y + Random.Range(1, Mathf.Max(2, s.height - 1))) * cellSize
             );
-            if (IsWithinSafeRoomRadius(pos, 50f)) continue;
+            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
 
             if (UnityEngine.AI.NavMesh.SamplePosition(pos, out UnityEngine.AI.NavMeshHit hit, 4f, UnityEngine.AI.NavMesh.AllAreas))
             {
@@ -864,18 +875,20 @@ public class ProceduralLevelGenerator : MonoBehaviour
     {
         if (!spawnManiquiLuminoso || leafNodes == null || leafNodes.Count < 2) return;
 
-        // Buscar una habitación que no sea el spawn inicial ni safe room
+        // Buscar una habitación que no sea el spawn inicial ni safe room ni dentro de 50m de una habitación segura
         List<BSPNode> validNodes = new List<BSPNode>();
         foreach (var n in leafNodes)
         {
-            if (n != startRoom && n != endRoom && n.archetype != RoomArchetype.SafeRoom)
-                validNodes.Add(n);
+            if (n == startRoom || n == endRoom || n.archetype == RoomArchetype.SafeRoom) continue;
+            Vector3 c = new Vector3((n.room.x + n.room.width * 0.5f) * cellSize, n.floorElevation + 0.5f, (n.room.y + n.room.height * 0.5f) * cellSize);
+            if (IsWithinSafeRoomRadius(c, 20f)) continue;
+            validNodes.Add(n);
         }
         if (validNodes.Count == 0) return;
 
         BSPNode targetNode = validNodes[Random.Range(0, validNodes.Count)];
         RectInt s = targetNode.room;
-        Vector3 pos = new Vector3((s.x + s.width * 0.5f) * cellSize, 0.5f, (s.y + s.height * 0.5f) * cellSize);
+        Vector3 pos = new Vector3((s.x + s.width * 0.5f) * cellSize, targetNode.floorElevation + 0.5f, (s.y + s.height * 0.5f) * cellSize);
         if (UnityEngine.AI.NavMesh.SamplePosition(pos, out UnityEngine.AI.NavMeshHit hit, 5f, UnityEngine.AI.NavMesh.AllAreas))
         {
             pos = hit.position;
@@ -937,13 +950,16 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
         }
 
-        // 1. Fantasmitas Protectores (2-3) en habitaciones con alta densidad de objetos
+        // 1. Fantasmitas Protectores (2-3) en habitaciones con alta densidad de objetos (fuera de 50m de salas seguras)
         int protectorCount = Mathf.Min(Mathf.Max(1, highClutterRooms.Count), 3);
-        for (int i = 0; i < protectorCount; i++)
+        int protectorSpawned = 0;
+        for (int i = 0; i < highClutterRooms.Count && protectorSpawned < protectorCount; i++)
         {
             BSPNode n = highClutterRooms[i];
             Vector3 pos = new Vector3(n.room.center.x * cellSize, n.floorElevation + 1.8f, n.room.center.y * cellSize);
+            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
             FantasmitaProtector.Create(pos, protectorPrefab, levelParent.transform);
+            protectorSpawned++;
         }
 
         // 2. Fantasmas Corrompidos en zonas estrechas que no permiten luminosidad (fuera del radio de 50m de salas seguras)
@@ -954,18 +970,47 @@ public class ProceduralLevelGenerator : MonoBehaviour
         {
             BSPNode n = darkRooms[i];
             Vector3 pos = new Vector3(n.room.center.x * cellSize, n.floorElevation + 1.8f, n.room.center.y * cellSize);
-            if (IsWithinSafeRoomRadius(pos, 50f)) continue;
+            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
             FantasmaCorrompido.Create(pos, corruptedPrefab, levelParent.transform);
             corruptedSpawned++;
         }
 
-        // 3. Fotones de Oscuridad en espacios sin luminosidad
+        // 3. Fotones de Oscuridad en espacios sin luminosidad (fuera del radio de 50m de salas seguras)
         int fotonCount = Mathf.Min(darkRooms.Count, 3);
-        for (int i = 0; i < fotonCount; i++)
+        int fotonSpawned = 0;
+        for (int i = 0; i < darkRooms.Count && fotonSpawned < fotonCount; i++)
         {
             BSPNode n = darkRooms[(darkRooms.Count - 1 - i + darkRooms.Count) % darkRooms.Count];
             Vector3 pos = new Vector3(n.room.center.x * cellSize, n.floorElevation + 1.6f, n.room.center.y * cellSize);
+            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
             FotonDeOscuridad.Create(pos, levelParent.transform);
+            fotonSpawned++;
+        }
+
+        // 4. Colonias de Ciempiés (agnósticos a la gravedad) en habitaciones estrechas o bastante grandes
+        List<BSPNode> cienpiesRooms = new List<BSPNode>();
+        for (int i = 0; i < leafNodes.Count; i++)
+        {
+            BSPNode n = leafNodes[i];
+            if (n == null || n == startRoom || n.archetype == RoomArchetype.SafeRoom) continue;
+            bool esEstrecha = n.roomCategory == RoomCategory.CorredorSimple || Mathf.Min(n.room.width, n.room.height) <= 4;
+            bool esMuyGrande = n.sizeTier == RoomSizeTier.Grande || n.roomCategory == RoomCategory.Almacen
+                || n.roomCategory == RoomCategory.Galeria || (n.room.width * n.room.height >= 64);
+            if (!esEstrecha && !esMuyGrande) continue;
+
+            Vector3 center = new Vector3(n.room.center.x * cellSize, n.floorElevation + n.roomHeight * 0.5f, n.room.center.y * cellSize);
+            if (IsWithinSafeRoomRadius(center, 20f)) continue;
+            cienpiesRooms.Add(n);
+        }
+
+        int maxColonies = Mathf.Min(cienpiesRooms.Count, 3);
+        for (int i = 0; i < maxColonies; i++)
+        {
+            BSPNode n = cienpiesRooms[i];
+            RectInt r = n.room;
+            Vector3 center = new Vector3((r.x + (r.width - 1) * 0.5f) * cellSize, n.floorElevation + n.roomHeight * 0.5f, (r.y + (r.height - 1) * 0.5f) * cellSize);
+            Bounds rb = new Bounds(center, new Vector3(r.width * cellSize, n.roomHeight, r.height * cellSize));
+            CienpiesEnjambre.SpawnColonyInRoom(center, rb, levelParent.transform, 8, 14);
         }
     }
 
@@ -1556,20 +1601,6 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             floor.GetComponent<Renderer>().sharedMaterial = bottomMat;
                             floor.isStatic = true;
                             floor.layer = 6; // Asignar capa 'Room'
-
-                            // En cuartos de cabeza, las placas fluorescentes van en el suelo (su techo invertido)
-                            if (cellOrient == RoomGravityOrientation.DeCabeza && x % 3 == 0 && z % 3 == 0)
-                            {
-                                GameObject invFixture = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                                Destroy(invFixture.GetComponent<Collider>());
-                                invFixture.name = $"FluorescentTileInv_{x}_{z}";
-                                invFixture.transform.position = pos + Vector3.up * 0.02f;
-                                invFixture.transform.localScale = new Vector3(cellSize * 0.72f, 0.05f, cellSize * 0.72f);
-                                invFixture.transform.SetParent(parentTransform);
-                                invFixture.GetComponent<Renderer>().sharedMaterial = sharedFloorMat;
-                                invFixture.isStatic = true;
-                                invFixture.layer = 6;
-                            }
                         }
 
                         // Si el suelo está en una capa elevada (Y > 0), generar faldón de apoyo en bordes con desnivel
@@ -1651,20 +1682,6 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             ceiling.GetComponent<Renderer>().sharedMaterial = topMat;
                             ceiling.isStatic = true;
                             ceiling.layer = 6; // Asignar capa 'Room'
-
-                            // Placa de luz fluorescente empotrada en el techo (solo en salas en orientación normal)
-                            if (cellOrient == RoomGravityOrientation.Normal && x % 3 == 0 && z % 3 == 0)
-                            {
-                                GameObject fixture = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                                Destroy(fixture.GetComponent<Collider>());
-                                fixture.name = $"FluorescentTile_{x}_{z}";
-                                fixture.transform.position = pos + Vector3.up * (currentHeight - 0.02f);
-                                fixture.transform.localScale = new Vector3(cellSize * 0.72f, 0.05f, cellSize * 0.72f);
-                                fixture.transform.SetParent(parentTransform);
-                                fixture.GetComponent<Renderer>().sharedMaterial = sharedFloorMat;
-                                fixture.isStatic = true;
-                                fixture.layer = 6;
-                            }
                         }
 
                         // Faldón de Techo (CeilingSkirt): si una celda vecina transitable (Floor o Door) tiene un techo
@@ -1823,8 +1840,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     private Material safeRoomWallMat;
 
-    Material ResolveOrientedWallMaterial(int x, int z, Material defaultWall, Material floorMat, Material ceilingMat)
+    Material ResolveOrientedWallMaterial(int x, int z, Material defaultWall, Material floorMat, Material ceilingMat, int layer = 0)
     {
+        bool use3D = usarGeneracion3DVolumetrica && gridPorLayer != null;
         int[] dx = { -1, 1, 0, 0 };
         int[] dz = { 0, 0, -1, 1 };
         for (int i = 0; i < 4; i++)
@@ -1832,8 +1850,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
             int nx = x + dx[i];
             int nz = z + dz[i];
             if (nx < 0 || nx >= mapWidth || nz < 0 || nz >= mapDepth) continue;
-            if (grid[nx, nz] != CellType.Floor && grid[nx, nz] != CellType.Door) continue;
-            BSPNode neighbor = GetNodeForCell(nx, nz);
+            CellType nc = use3D ? GetCellTypeAt(nx, nz, layer) : grid[nx, nz];
+            if (nc != CellType.Floor && nc != CellType.Door && nc != CellType.Bridge) continue;
+            BSPNode neighbor = use3D ? GetNodeForCellInLayer(nx, nz, layer) : GetNodeForCell(nx, nz);
             if (neighbor == null) continue;
             if (neighbor.archetype == RoomArchetype.SafeRoom)
             {
@@ -1915,12 +1934,64 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
     }
 
+    int GetMaxConnectionsForFace(BSPNode node, Vector2Int dir)
+    {
+        if (node == null) return 1;
+        if (node.roomCategory == RoomCategory.CorredorSimple)
+        {
+            bool alongX = node.room.width >= node.room.height;
+            // En corredores, los lados largos permiten hasta 3 conexiones y los extremos 1
+            bool isLongSide = (alongX && dir.y != 0) || (!alongX && dir.x != 0);
+            return isLongSide ? 3 : 1;
+        }
+        return Mathf.Clamp((int)node.sizeTier, 1, 3);
+    }
+
+    int CountConnectionsOnFace(BSPNode node, Vector2Int dir)
+    {
+        if (node == null || gridPorLayer == null) return 0;
+        RectInt r = node.room;
+        int layer = node.layerIndex;
+        int count = 0;
+        bool inDoor = false;
+
+        if (dir.x != 0)
+        {
+            int wallX = dir.x > 0 ? r.xMax : (r.x - 1);
+            if (wallX < 0 || wallX >= mapWidth) return 0;
+            for (int z = r.y; z < r.yMax; z++)
+            {
+                if (z < 0 || z >= mapDepth) continue;
+                if (gridPorLayer[layer, wallX, z] == CellType.Door)
+                {
+                    if (!inDoor) { count++; inDoor = true; }
+                }
+                else inDoor = false;
+            }
+        }
+        else
+        {
+            int wallZ = dir.y > 0 ? r.yMax : (r.y - 1);
+            if (wallZ < 0 || wallZ >= mapDepth) return 0;
+            for (int x = r.x; x < r.xMax; x++)
+            {
+                if (x < 0 || x >= mapWidth) continue;
+                if (gridPorLayer[layer, x, wallZ] == CellType.Door)
+                {
+                    if (!inDoor) { count++; inDoor = true; }
+                }
+                else inDoor = false;
+            }
+        }
+        return count;
+    }
+
     void GenerarLaberinto3DVolumetrico()
     {
         int numLayers = Mathf.Clamp(Mathf.Max(2, maxLayers), 2, 4);
         maxLayers = numLayers;
-        float hCapa = 5.2f;
-        float hTecho = 4.6f;
+        float hCapa = 5.6f;
+        float hTecho = 5.0f;
         layerHeight = hCapa;
 
         gridPorLayer = new CellType[numLayers, mapWidth, mapDepth];
@@ -1929,9 +2000,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 for (int z = 0; z < mapDepth; z++)
                     gridPorLayer[l, x, z] = CellType.Empty;
 
-        // 1. Crear Start Room cerca del centro en Layer 0 (Zona Segura, orientación Normal)
-        int startW = Mathf.Clamp(5, 4, mapWidth - 6);
-        int startD = Mathf.Clamp(5, 4, mapDepth - 6);
+        // 1. Crear Start Room cerca del centro en Layer 0 (Zona Segura, tamaño Pequeña/Mediana, orientación Normal)
+        int startW = Mathf.Clamp(4, 4, mapWidth - 6);
+        int startD = Mathf.Clamp(4, 4, mapDepth - 6);
         int startX = Mathf.Clamp((mapWidth - startW) / 2, 2, mapWidth - startW - 2);
         int startZ = Mathf.Clamp((mapDepth - startD) / 2, 2, mapDepth - startD - 2);
 
@@ -1943,6 +2014,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             floorElevation = 0f,
             roomHeight = hTecho,
             archetype = RoomArchetype.SafeRoom,
+            roomCategory = RoomCategory.HabitacionSegura,
+            sizeTier = RoomSizeTier.Pequena,
             roomOrientation = RoomGravityOrientation.Normal,
             structureType = RoomStructureType.FinalRoom
         };
@@ -1951,26 +2024,43 @@ public class ProceduralLevelGenerator : MonoBehaviour
         MarcarCuartoEnLayer3D(startRoom.room, 0);
 
         // 2. Expansión volumétrica 3D en las 6 direcciones (+X, -X, +Z, -Z, +Y arriba, -Y abajo)
-        int targetRooms = Mathf.Clamp((mapWidth + mapDepth) / 2, 14, 34);
+        int targetRooms = Mathf.Clamp((mapWidth + mapDepth) / 2, 20, 42);
         List<BSPNode> frontier = new List<BSPNode> { startRoom };
         Vector2Int[] dirs2D = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
 
+        int maxDimX = Mathf.Max(8, mapWidth - 6);
+        int maxDimZ = Mathf.Max(8, mapDepth - 6);
+        int giantRoomsCreated = 0;
+
         int attempts = 0;
-        while (leafNodes.Count < targetRooms && attempts < targetRooms * 28 && frontier.Count > 0)
+        while (leafNodes.Count < targetRooms && attempts < targetRooms * 36 && frontier.Count > 0)
         {
             attempts++;
             BSPNode padre = frontier[Random.Range(0, frontier.Count)];
 
-            // Decidir si el nuevo cuarto será Corredor Simple (con mayor probabilidad al frente/detrás de otro corredor),
-            // Almacén, Galería, o Habitación Común / Columnas
+            // Planificar categoría y tamaño por regla de conexiones por cara:
+            // Pequeña (1/cara): 3-4 celdas | Mediana (2/cara): 6-8 celdas | Grande/Gigantesca (3/cara): 10-18 celdas
             bool padreEsCorredor = padre.roomCategory == RoomCategory.CorredorSimple;
             float catRoll = Random.value;
             RoomCategory plannedCat;
-            if (padreEsCorredor && catRoll < 0.55f) plannedCat = RoomCategory.CorredorSimple;
-            else if (catRoll < 0.22f) plannedCat = RoomCategory.CorredorSimple;
-            else if (catRoll < 0.38f) plannedCat = RoomCategory.Almacen;
-            else if (catRoll < 0.50f) plannedCat = RoomCategory.Galeria;
-            else plannedCat = RoomCategory.HabitacionComun;
+            RoomSizeTier plannedTier;
+            bool forceGiant = giantRoomsCreated < 2 && leafNodes.Count >= 1 && attempts < 140;
+            if (forceGiant)
+            {
+                plannedCat = (giantRoomsCreated == 0) ? RoomCategory.Galeria : RoomCategory.Almacen;
+                plannedTier = RoomSizeTier.Grande;
+            }
+            else if (padreEsCorredor && catRoll < 0.55f) { plannedCat = RoomCategory.CorredorSimple; plannedTier = RoomSizeTier.Pequena; }
+            else if (catRoll < 0.18f) { plannedCat = RoomCategory.CorredorSimple; plannedTier = RoomSizeTier.Pequena; }
+            else if (catRoll < 0.32f) { plannedCat = RoomCategory.ColumnasUniformes; plannedTier = RoomSizeTier.Mediana; }
+            else if (catRoll < 0.45f) { plannedCat = RoomCategory.ColumnasIrregulares; plannedTier = RoomSizeTier.Mediana; }
+            else if (catRoll < 0.59f) { plannedCat = RoomCategory.Almacen; plannedTier = RoomSizeTier.Grande; }
+            else if (catRoll < 0.72f) { plannedCat = RoomCategory.Galeria; plannedTier = RoomSizeTier.Grande; }
+            else
+            {
+                plannedCat = RoomCategory.HabitacionComun;
+                plannedTier = Random.value < 0.65f ? RoomSizeTier.Pequena : RoomSizeTier.Mediana;
+            }
 
             int w, d;
             float plannedHeight = hTecho;
@@ -1979,7 +2069,10 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
             if (plannedCat == RoomCategory.CorredorSimple)
             {
-                int largo = Random.Range(6, Mathf.Min(10, Mathf.Min(mapWidth, mapDepth) - 4));
+                // Corredores largos como una sala Grande (11..16 celdas = 22m-32m), pero estrechos y bajos
+                int minLargo = Mathf.Min(11, Mathf.Min(maxDimX, maxDimZ));
+                int maxLargo = Mathf.Clamp(17, minLargo + 1, Mathf.Min(maxDimX, maxDimZ) + 1);
+                int largo = Random.Range(minLargo, maxLargo);
                 int ancho = Random.Range(2, 4);
                 w = corridorAlongX ? largo : ancho;
                 d = corridorAlongX ? ancho : largo;
@@ -1987,25 +2080,55 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
             else if (plannedCat == RoomCategory.Almacen)
             {
-                w = Random.Range(7, Mathf.Min(10, mapWidth - 4));
-                d = Random.Range(7, Mathf.Min(10, mapDepth - 4));
-                plannedHeight = Random.value < 0.30f ? hTecho : 3.7f; // Normalmente techo no muy elevado, a veces alto
+                // Tamaño GRANDE a GIGANTESCO (3 salas por cara): 10..18 celdas (20m - 36m)
+                int minG = forceGiant ? 14 : 10;
+                int maxG = forceGiant ? 19 : 15;
+                int loX = Mathf.Min(minG, maxDimX);
+                int hiX = Mathf.Clamp(maxG, loX + 1, maxDimX + 1);
+                int loZ = Mathf.Min(minG, maxDimZ);
+                int hiZ = Mathf.Clamp(maxG, loZ + 1, maxDimZ + 1);
+                w = Random.Range(loX, hiX);
+                d = Random.Range(loZ, hiZ);
+                plannedHeight = Random.value < 0.30f ? hTecho : 3.9f; // Normalmente bajo, a veces alto
             }
             else if (plannedCat == RoomCategory.Galeria)
             {
-                w = Random.Range(7, Mathf.Min(10, mapWidth - 4));
-                d = Random.Range(7, Mathf.Min(10, mapDepth - 4));
-                plannedHeight = hTecho; // Extensa anchura, longitud y altura
+                // Tamaño GRANDE a GIGANTESCO (3 salas por cara) y extensa altura: 10..18 celdas (20m - 36m)
+                int minG = forceGiant ? 14 : 10;
+                int maxG = forceGiant ? 19 : 15;
+                int loX = Mathf.Min(minG, maxDimX);
+                int hiX = Mathf.Clamp(maxG, loX + 1, maxDimX + 1);
+                int loZ = Mathf.Min(minG, maxDimZ);
+                int hiZ = Mathf.Clamp(maxG, loZ + 1, maxDimZ + 1);
+                w = Random.Range(loX, hiX);
+                d = Random.Range(loZ, hiZ);
+                plannedHeight = hTecho;
+            }
+            else if (plannedCat == RoomCategory.ColumnasUniformes || plannedCat == RoomCategory.ColumnasIrregulares)
+            {
+                // Tamaño MEDIANO (2 salas por cara): 6..8 celdas
+                int lo = Mathf.Min(6, Mathf.Min(maxDimX, maxDimZ));
+                int hi = Mathf.Clamp(9, lo + 1, Mathf.Min(maxDimX, maxDimZ) + 1);
+                w = Random.Range(lo, hi);
+                d = Random.Range(lo, hi);
             }
             else
             {
-                // Proporciones cercanas a un cubo (|w - d| <= 1) para habitaciones comunes
-                w = Random.Range(4, Mathf.Min(7, mapWidth - 4));
-                d = Mathf.Clamp(w + Random.Range(-1, 2), 4, Mathf.Min(7, mapDepth - 4));
+                // Habitación Común: proporciones cercanas a un cubo (|w - d| <= 1)
+                if (plannedTier == RoomSizeTier.Pequena)
+                {
+                    w = Random.Range(3, 5); // 3..4 celdas (6..8m, cercano a cubo con h=4.6-5m)
+                    d = Mathf.Clamp(w + Random.Range(-1, 2), 3, 4);
+                }
+                else
+                {
+                    w = Random.Range(6, Mathf.Min(8, maxDimX + 1));
+                    d = Mathf.Clamp(w + Random.Range(-1, 2), 6, Mathf.Min(8, maxDimZ));
+                }
             }
 
-            // 32% de probabilidad de apilar un cuarto directamente ARRIBA (+Y) o ABAJO (-Y) en otro layer
-            bool tryVertical = numLayers > 1 && Random.value < 0.32f;
+            // 28% de probabilidad de apilar un cuarto directamente ARRIBA (+Y) o ABAJO (-Y) en otro layer
+            bool tryVertical = numLayers > 1 && Random.value < 0.28f;
             if (tryVertical)
             {
                 int deltaL = (padre.layerIndex == 0) ? 1 : (padre.layerIndex == numLayers - 1 ? -1 : (Random.value < 0.5f ? 1 : -1));
@@ -2027,7 +2150,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     room = cand,
                     layerIndex = targetLayer,
                     floorElevation = targetLayer * hCapa,
-                    roomHeight = hTecho,
+                    roomHeight = plannedHeight,
+                    roomCategory = plannedCat,
+                    sizeTier = plannedTier,
                     archetype = RoomArchetype.Normal,
                     structureType = RoomStructureType.FinalRoom
                 };
@@ -2062,8 +2187,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
             else
             {
-                // Expansión horizontal (+X, -X, +Z, -Z) en el mismo layer con puerta simétrica de altura completa
-                // Si el padre es corredor, priorizar generar al frente o detrás (misma dirección longitudinal)
+                // Expansión horizontal (+X, -X, +Z, -Z) respetando el máximo de conexiones por cara (1/2/3)
                 Vector2Int dir;
                 if (padreEsCorredor && Random.value < 0.72f)
                 {
@@ -2076,6 +2200,14 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 {
                     dir = dirs2D[Random.Range(0, 4)];
                 }
+
+                int maxFaceConns = GetMaxConnectionsForFace(padre, dir);
+                if (CountConnectionsOnFace(padre, dir) >= maxFaceConns) continue;
+
+                // Elegir uno de los slots a lo largo de la cara para permitir 1, 2 o 3 salas vecinas por cara
+                int slotIdx = Random.Range(0, maxFaceConns);
+                float slotT = (slotIdx + 0.5f) / maxFaceConns;
+
                 int candX = padre.room.x;
                 int candZ = padre.room.y;
                 if (dir.x > 0) candX = padre.room.xMax + 1;
@@ -2083,8 +2215,16 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 else if (dir.y > 0) candZ = padre.room.yMax + 1;
                 else candZ = padre.room.y - d - 1;
 
-                if (dir.x != 0) candZ = Mathf.Clamp(padre.room.y + Random.Range(-1, 2), 2, mapDepth - d - 2);
-                else candX = Mathf.Clamp(padre.room.x + Random.Range(-1, 2), 2, mapWidth - w - 2);
+                if (dir.x != 0)
+                {
+                    int targetCenterZ = Mathf.RoundToInt(Mathf.Lerp(padre.room.y, padre.room.yMax, slotT));
+                    candZ = Mathf.Clamp(targetCenterZ - d / 2, 2, mapDepth - d - 2);
+                }
+                else
+                {
+                    int targetCenterX = Mathf.RoundToInt(Mathf.Lerp(padre.room.x, padre.room.xMax, slotT));
+                    candX = Mathf.Clamp(targetCenterX - w / 2, 2, mapWidth - w - 2);
+                }
 
                 if (candX < 2 || candZ < 2 || candX + w >= mapWidth - 2 || candZ + d >= mapDepth - 2) continue;
                 RectInt cand = new RectInt(candX, candZ, w, d);
@@ -2098,14 +2238,16 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     floorElevation = padre.layerIndex * hCapa,
                     roomHeight = plannedHeight,
                     roomCategory = plannedCat,
+                    sizeTier = plannedTier,
                     archetype = RoomArchetype.Normal,
                     structureType = RoomStructureType.FinalRoom
                 };
                 leafNodes.Add(nuevo);
                 frontier.Add(nuevo);
+                if (w >= 13 || d >= 13) giantRoomsCreated++;
                 MarcarCuartoEnLayer3D(cand, padre.layerIndex);
 
-                // Abrir puerta simétrica (2-3 celdas) en el muro compartido entre padre y nuevo
+                // Abrir puerta simétrica (1-2 celdas) en el muro compartido entre padre y nuevo
                 int layer = padre.layerIndex;
                 if (dir.x != 0)
                 {
@@ -2138,6 +2280,44 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
         }
 
+        // Asegurar que toda sala con conexión vertical hacia arriba tenga altura estándar hTecho (evita doble techo en el hueco)
+        for (int c = 0; c < conexionesVerticales.Count; c++)
+        {
+            if (conexionesVerticales[c].cuartoInferior != null && conexionesVerticales[c].cuartoInferior.roomHeight < hTecho)
+                conexionesVerticales[c].cuartoInferior.roomHeight = hTecho;
+        }
+
+        // Elevar a altura monumental (11m - 14.5m) las Galerías (y Almacenes altos) que no tienen otra sala encima
+        for (int i = 0; i < leafNodes.Count; i++)
+        {
+            BSPNode n = leafNodes[i];
+            if (n == null) continue;
+            bool esGaleria = n.roomCategory == RoomCategory.Galeria;
+            bool esAlmacenAlto = n.roomCategory == RoomCategory.Almacen && n.roomHeight >= hTecho - 0.1f;
+            if (!esGaleria && !esAlmacenAlto) continue;
+
+            bool tieneSalaEncima = false;
+            if (n.layerIndex + 1 < numLayers)
+            {
+                for (int j = 0; j < leafNodes.Count; j++)
+                {
+                    BSPNode other = leafNodes[j];
+                    if (other != null && other.layerIndex > n.layerIndex && n.space.Overlaps(other.space))
+                    {
+                        tieneSalaEncima = true;
+                        break;
+                    }
+                }
+            }
+            if (!tieneSalaEncima)
+            {
+                bool esColosal = n.room.width >= 13 || n.room.height >= 13;
+                n.roomHeight = esGaleria
+                    ? (esColosal ? Random.Range(11.5f, 14.5f) : Random.Range(8.5f, 11.0f))
+                    : Random.Range(7.8f, 10.2f);
+            }
+        }
+
         // 3. Crear bucles cortos, bucles pequeños e interconexiones múltiples (horizontales y verticales 3D)
         CrearBuclesEInterconexiones3D(numLayers);
 
@@ -2166,21 +2346,27 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     bool shareX = (a.room.xMax + 1 == b.room.x) || (b.room.xMax + 1 == a.room.x);
                     if (shareX)
                     {
-                        int wallX = (a.room.xMax + 1 == b.room.x) ? a.room.xMax : b.room.xMax;
-                        int minZ = Mathf.Max(a.room.y, b.room.y);
-                        int maxZ = Mathf.Min(a.room.yMax, b.room.yMax);
-                        int len = maxZ - minZ;
-                        if (len >= 2)
+                        Vector2Int dirA = (a.room.xMax + 1 == b.room.x) ? Vector2Int.right : Vector2Int.left;
+                        Vector2Int dirB = -dirA;
+                        if (CountConnectionsOnFace(a, dirA) < GetMaxConnectionsForFace(a, dirA)
+                            && CountConnectionsOnFace(b, dirB) < GetMaxConnectionsForFace(b, dirB))
                         {
-                            bool alreadyConnected = false;
-                            for (int z = minZ; z < maxZ; z++)
-                                if (gridPorLayer[layer, wallX, z] == CellType.Door) { alreadyConnected = true; break; }
-                            if (!alreadyConnected && Random.value < 0.55f)
+                            int wallX = (a.room.xMax + 1 == b.room.x) ? a.room.xMax : b.room.xMax;
+                            int minZ = Mathf.Max(a.room.y, b.room.y);
+                            int maxZ = Mathf.Min(a.room.yMax, b.room.yMax);
+                            int len = maxZ - minZ;
+                            if (len >= 2)
                             {
-                                int dw = Mathf.Clamp(len >= 4 ? 2 : 1, 1, len);
-                                int startDoor = minZ + (len - dw) / 2;
-                                for (int dz = 0; dz < dw; dz++)
-                                    gridPorLayer[layer, wallX, startDoor + dz] = CellType.Door;
+                                bool alreadyConnected = false;
+                                for (int z = minZ; z < maxZ; z++)
+                                    if (gridPorLayer[layer, wallX, z] == CellType.Door) { alreadyConnected = true; break; }
+                                if (!alreadyConnected && Random.value < 0.55f)
+                                {
+                                    int dw = Mathf.Clamp(len >= 4 ? 2 : 1, 1, len);
+                                    int startDoor = minZ + (len - dw) / 2;
+                                    for (int dz = 0; dz < dw; dz++)
+                                        gridPorLayer[layer, wallX, startDoor + dz] = CellType.Door;
+                                }
                             }
                         }
                     }
@@ -2189,21 +2375,27 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     bool shareZ = (a.room.yMax + 1 == b.room.y) || (b.room.yMax + 1 == a.room.y);
                     if (shareZ)
                     {
-                        int wallZ = (a.room.yMax + 1 == b.room.y) ? a.room.yMax : b.room.yMax;
-                        int minX = Mathf.Max(a.room.x, b.room.x);
-                        int maxX = Mathf.Min(a.room.xMax, b.room.xMax);
-                        int len = maxX - minX;
-                        if (len >= 2)
+                        Vector2Int dirA = (a.room.yMax + 1 == b.room.y) ? Vector2Int.up : Vector2Int.down;
+                        Vector2Int dirB = -dirA;
+                        if (CountConnectionsOnFace(a, dirA) < GetMaxConnectionsForFace(a, dirA)
+                            && CountConnectionsOnFace(b, dirB) < GetMaxConnectionsForFace(b, dirB))
                         {
-                            bool alreadyConnected = false;
-                            for (int x = minX; x < maxX; x++)
-                                if (gridPorLayer[layer, x, wallZ] == CellType.Door) { alreadyConnected = true; break; }
-                            if (!alreadyConnected && Random.value < 0.55f)
+                            int wallZ = (a.room.yMax + 1 == b.room.y) ? a.room.yMax : b.room.yMax;
+                            int minX = Mathf.Max(a.room.x, b.room.x);
+                            int maxX = Mathf.Min(a.room.xMax, b.room.xMax);
+                            int len = maxX - minX;
+                            if (len >= 2)
                             {
-                                int dw = Mathf.Clamp(len >= 4 ? 2 : 1, 1, len);
-                                int startDoor = minX + (len - dw) / 2;
-                                for (int dx = 0; dx < dw; dx++)
-                                    gridPorLayer[layer, startDoor + dx, wallZ] = CellType.Door;
+                                bool alreadyConnected = false;
+                                for (int x = minX; x < maxX; x++)
+                                    if (gridPorLayer[layer, x, wallZ] == CellType.Door) { alreadyConnected = true; break; }
+                                if (!alreadyConnected && Random.value < 0.55f)
+                                {
+                                    int dw = Mathf.Clamp(len >= 4 ? 2 : 1, 1, len);
+                                    int startDoor = minX + (len - dw) / 2;
+                                    for (int dx = 0; dx < dw; dx++)
+                                        gridPorLayer[layer, startDoor + dx, wallZ] = CellType.Door;
+                                }
                             }
                         }
                     }
@@ -2301,23 +2493,24 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             floor.GetComponent<Renderer>().sharedMaterial = bottomMat;
                             floor.isStatic = true;
                             floor.layer = 6;
-
-                            if (orient == RoomGravityOrientation.DeCabeza && x % 3 == 0 && z % 3 == 0)
-                            {
-                                GameObject invFix = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                                Destroy(invFix.GetComponent<Collider>());
-                                invFix.transform.position = pos + Vector3.up * 0.02f;
-                                invFix.transform.localScale = new Vector3(cellSize * 0.72f, 0.05f, cellSize * 0.72f);
-                                invFix.transform.SetParent(parentTransform);
-                                invFix.GetComponent<Renderer>().sharedMaterial = sharedFloorMat;
-                                invFix.isStatic = true;
-                                invFix.layer = 6;
-                            }
                         }
 
-                        // Techo (omitido solo en el hueco vertical hacia el cuarto superior)
+                        // Techo (omitido en huecos verticales y cuando la capa superior ya cubre esta celda con su losa de suelo -> evita doble techo)
                         bool huecoTecho = EsCeldaDeConexionVertical(x, z, node, false);
-                        if (!huecoTecho)
+                        bool cubiertoPorPisoSuperior = false;
+                        if (!huecoTecho && l + 1 < numLayers && currentHeight >= hCapa - 0.8f)
+                        {
+                            CellType upperCell = gridPorLayer[l + 1, x, z];
+                            if (upperCell == CellType.Floor || upperCell == CellType.Door || upperCell == CellType.Bridge)
+                            {
+                                BSPNode upperNode = GetNodeForCellInLayer(x, z, l + 1);
+                                if (!EsCeldaDeConexionVertical(x, z, upperNode, true))
+                                {
+                                    cubiertoPorPisoSuperior = true;
+                                }
+                            }
+                        }
+                        if (!huecoTecho && !cubiertoPorPisoSuperior)
                         {
                             GameObject ceiling = GameObject.CreatePrimitive(PrimitiveType.Cube);
                             ceiling.transform.position = pos + Vector3.up * (currentHeight + slabThickness * 0.5f);
@@ -2326,18 +2519,6 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             ceiling.GetComponent<Renderer>().sharedMaterial = topMat;
                             ceiling.isStatic = true;
                             ceiling.layer = 6;
-
-                            if (orient == RoomGravityOrientation.Normal && x % 3 == 0 && z % 3 == 0)
-                            {
-                                GameObject fix = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                                Destroy(fix.GetComponent<Collider>());
-                                fix.transform.position = pos + Vector3.up * (currentHeight - 0.02f);
-                                fix.transform.localScale = new Vector3(cellSize * 0.72f, 0.05f, cellSize * 0.72f);
-                                fix.transform.SetParent(parentTransform);
-                                fix.GetComponent<Renderer>().sharedMaterial = sharedFloorMat;
-                                fix.isStatic = true;
-                                fix.layer = 6;
-                            }
                         }
 
                         // Cerrar cualquier desnivel de techo entre salas contiguas (ej. Corredor 3.2m junto a Galería 4.6m)
@@ -2374,13 +2555,30 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     }
                     else if (cType == CellType.Wall)
                     {
+                        // Si alguna sala vecina en este layer tiene techo alto (ej. Galería 7.4m), extender el muro para cerrarla
+                        float wallH = hCapa - 0.02f;
+                        int[] wdx = { 1, -1, 0, 0 };
+                        int[] wdz = { 0, 0, 1, -1 };
+                        for (int wi = 0; wi < 4; wi++)
+                        {
+                            int wnx = x + wdx[wi];
+                            int wnz = z + wdz[wi];
+                            if (wnx < 0 || wnx >= mapWidth || wnz < 0 || wnz >= mapDepth) continue;
+                            CellType wnc = gridPorLayer[l, wnx, wnz];
+                            if (wnc == CellType.Floor || wnc == CellType.Door || wnc == CellType.Bridge)
+                            {
+                                BSPNode wn = GetNodeForCellInLayer(wnx, wnz, l);
+                                if (wn != null && wn.roomHeight + slabThickness * 2f > wallH)
+                                    wallH = wn.roomHeight + slabThickness * 2f;
+                            }
+                        }
+
                         GameObject wallObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
                         wallObj.name = $"Wall_L{l}_{x}_{z}";
-                        // Altura exacta hCapa - 0.02f sin solaparse con la capa superior/inferior (elimina Z-fighting en muros)
-                        wallObj.transform.position = new Vector3(x * cellSize, baseFloorY + (hCapa * 0.5f) - slabThickness, z * cellSize);
-                        wallObj.transform.localScale = new Vector3(cellSize, hCapa - 0.02f, cellSize);
+                        wallObj.transform.position = new Vector3(x * cellSize, baseFloorY + (wallH * 0.5f) - slabThickness, z * cellSize);
+                        wallObj.transform.localScale = new Vector3(cellSize, wallH, cellSize);
                         wallObj.transform.SetParent(levelParent.transform);
-                        wallObj.GetComponent<Renderer>().sharedMaterial = ResolveOrientedWallMaterial(x, z, sharedWallMat, sharedFloorMat, sharedCeilingMat);
+                        wallObj.GetComponent<Renderer>().sharedMaterial = ResolveOrientedWallMaterial(x, z, sharedWallMat, sharedFloorMat, sharedCeilingMat, l);
                         wallObj.isStatic = true;
                         wallObj.layer = 6;
                     }
@@ -2404,12 +2602,143 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
     }
 
+    void GetRoomCeilingSurface(BSPNode node, out Vector3 ceilingCenter, out Vector3 inwardNormal, out Bounds ceilingBounds, out Vector3 panelScale)
+    {
+        RectInt r = node.room;
+        float minX = (r.x - 0.5f) * cellSize;
+        float maxX = (r.xMax - 0.5f) * cellSize;
+        float minZ = (r.y - 0.5f) * cellSize;
+        float maxZ = (r.yMax - 0.5f) * cellSize;
+        float minY = node.floorElevation;
+        float maxY = node.floorElevation + node.roomHeight;
+        float midX = (minX + maxX) * 0.5f;
+        float midY = (minY + maxY) * 0.5f;
+        float midZ = (minZ + maxZ) * 0.5f;
+        float spanX = Mathf.Max(2f, maxX - minX - 1.5f);
+        float spanY = Mathf.Max(2f, maxY - minY - 1.2f);
+        float spanZ = Mathf.Max(2f, maxZ - minZ - 1.5f);
+
+        inwardNormal = GravityEventManager.GetGravityVector(node.roomOrientation).normalized;
+        panelScale = new Vector3(cellSize * 0.65f, 0.08f, cellSize * 0.65f);
+
+        switch (node.roomOrientation)
+        {
+            case RoomGravityOrientation.DeCabeza:
+                ceilingCenter = new Vector3(midX, minY + 0.04f, midZ);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(spanX, 0.5f, spanZ));
+                break;
+            case RoomGravityOrientation.Izquierda: // Suelo en minX, techo en maxX
+                ceilingCenter = new Vector3(maxX - 0.04f, midY, midZ);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(0.5f, spanY, spanZ));
+                break;
+            case RoomGravityOrientation.Derecha: // Suelo en maxX, techo en minX
+                ceilingCenter = new Vector3(minX + 0.04f, midY, midZ);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(0.5f, spanY, spanZ));
+                break;
+            case RoomGravityOrientation.Frente: // Suelo en maxZ, techo en minZ
+                ceilingCenter = new Vector3(midX, midY, minZ + 0.04f);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(spanX, spanY, 0.5f));
+                break;
+            case RoomGravityOrientation.Detras: // Suelo en minZ, techo en maxZ
+                ceilingCenter = new Vector3(midX, midY, maxZ - 0.04f);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(spanX, spanY, 0.5f));
+                break;
+            case RoomGravityOrientation.Normal:
+            default:
+                ceilingCenter = new Vector3(midX, maxY - 0.04f, midZ);
+                ceilingBounds = new Bounds(ceilingCenter, new Vector3(spanX, 0.5f, spanZ));
+                break;
+        }
+    }
+
+    bool TrySnapCuadroToSolidCeiling(Vector3 desiredPos, Vector3 ceilingNormal, Bounds ceilingBounds, Vector3 panelScale, out Vector3 snappedPos)
+    {
+        snappedPos = desiredPos;
+        Vector3 n = ceilingNormal.normalized;
+        Quaternion panelRot = Quaternion.FromToRotation(Vector3.down, n);
+        Vector3 right = panelRot * Vector3.right * (panelScale.x * 0.44f);
+        Vector3 fwd = panelRot * Vector3.forward * (panelScale.z * 0.44f);
+        Vector3[] cornerOffsets = { right + fwd, right - fwd, -right + fwd, -right - fwd };
+        int roomMask = 1 << 6;
+
+        for (int attempt = 0; attempt < 15; attempt++)
+        {
+            Vector3 cand = desiredPos;
+            if (attempt > 0)
+            {
+                float margin = 0.75f;
+                float cx = Mathf.Abs(n.x) > 0.5f ? desiredPos.x : Random.Range(ceilingBounds.min.x + margin, Mathf.Max(ceilingBounds.min.x + margin, ceilingBounds.max.x - margin));
+                float cy = Mathf.Abs(n.y) > 0.5f ? desiredPos.y : Random.Range(ceilingBounds.min.y + margin, Mathf.Max(ceilingBounds.min.y + margin, ceilingBounds.max.y - margin));
+                float cz = Mathf.Abs(n.z) > 0.5f ? desiredPos.z : Random.Range(ceilingBounds.min.z + margin, Mathf.Max(ceilingBounds.min.z + margin, ceilingBounds.max.z - margin));
+                cand = new Vector3(cx, cy, cz);
+            }
+
+            Vector3 origin = cand + n * 0.45f;
+            if (!Physics.Raycast(origin, -n, out RaycastHit centerHit, 0.95f, roomMask, QueryTriggerInteraction.Ignore))
+                continue;
+
+            bool allCornersSupported = true;
+            for (int c = 0; c < 4; c++)
+            {
+                if (!Physics.Raycast(origin + cornerOffsets[c], -n, out RaycastHit cHit, 0.95f, roomMask, QueryTriggerInteraction.Ignore)
+                    || Mathf.Abs(cHit.distance - centerHit.distance) > 0.25f)
+                {
+                    allCornersSupported = false;
+                    break;
+                }
+            }
+
+            if (allCornersSupported)
+            {
+                snappedPos = centerHit.point + n * 0.045f;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool TryFindFirstDoorWorldPos(BSPNode node, out Vector3 doorPos)
+    {
+        doorPos = Vector3.zero;
+        if (node == null) return false;
+        RectInt r = node.room;
+        int l = node.layerIndex;
+        float midY = node.floorElevation + node.roomHeight * 0.5f;
+
+        for (int x = r.x; x < r.xMax; x++)
+        {
+            if (GetCellTypeAt(x, r.y - 1, l) == CellType.Door)
+            { doorPos = new Vector3(x * cellSize, midY, (r.y - 0.5f) * cellSize); return true; }
+            if (GetCellTypeAt(x, r.yMax, l) == CellType.Door)
+            { doorPos = new Vector3(x * cellSize, midY, (r.yMax - 0.5f) * cellSize); return true; }
+        }
+        for (int z = r.y; z < r.yMax; z++)
+        {
+            if (GetCellTypeAt(r.x - 1, z, l) == CellType.Door)
+            { doorPos = new Vector3((r.x - 0.5f) * cellSize, midY, z * cellSize); return true; }
+            if (GetCellTypeAt(r.xMax, z, l) == CellType.Door)
+            { doorPos = new Vector3((r.xMax - 0.5f) * cellSize, midY, z * cellSize); return true; }
+        }
+        return false;
+    }
+
     void ConstruirPilaresAlmacen(BSPNode node, Material colMat)
     {
         RectInt r = node.room;
         Transform parent = node.staticContainer != null ? node.staticContainer.transform : levelParent.transform;
+        float minX = (r.x - 0.5f) * cellSize;
+        float maxX = (r.xMax - 0.5f) * cellSize;
+        float minZ = (r.y - 0.5f) * cellSize;
+        float maxZ = (r.yMax - 0.5f) * cellSize;
+        float floorY = node.floorElevation;
+        float roomH = node.roomHeight;
         int pillarCount = Random.Range(2, 5);
-        float thickness = 0.85f;
+        float thickness = 1.05f;
+
+        // Respetar el eje suelo<->techo de la orientación real de la sala
+        bool alongX = node.roomOrientation == RoomGravityOrientation.Izquierda || node.roomOrientation == RoomGravityOrientation.Derecha;
+        bool alongZ = node.roomOrientation == RoomGravityOrientation.Frente || node.roomOrientation == RoomGravityOrientation.Detras;
+
         for (int i = 0; i < pillarCount; i++)
         {
             int cx = r.x + Random.Range(1, Mathf.Max(2, r.width - 1));
@@ -2417,9 +2746,27 @@ public class ProceduralLevelGenerator : MonoBehaviour
             Vector2Int cell = new Vector2Int(cx, cz);
             if (pillarCells.Contains(cell) || EsCeldaDeConexionVertical(cx, cz, node, true)) continue;
             pillarCells.Add(cell);
-            SpawnFaceToFaceColumn(parent, $"AlmacenPillar_{i}",
-                new Vector3(cx * cellSize, node.floorElevation + node.roomHeight * 0.5f, cz * cellSize),
-                new Vector3(thickness, node.roomHeight, thickness), colMat);
+
+            if (alongX)
+            {
+                float py = floorY + Random.Range(1.2f, Mathf.Max(1.4f, roomH - 1.2f));
+                SpawnFaceToFaceColumn(parent, $"AlmacenPillar_X_{i}",
+                    new Vector3((minX + maxX) * 0.5f, py, cz * cellSize),
+                    new Vector3(maxX - minX, thickness, thickness), colMat);
+            }
+            else if (alongZ)
+            {
+                float py = floorY + Random.Range(1.2f, Mathf.Max(1.4f, roomH - 1.2f));
+                SpawnFaceToFaceColumn(parent, $"AlmacenPillar_Z_{i}",
+                    new Vector3(cx * cellSize, py, (minZ + maxZ) * 0.5f),
+                    new Vector3(thickness, thickness, maxZ - minZ), colMat);
+            }
+            else
+            {
+                SpawnFaceToFaceColumn(parent, $"AlmacenPillar_Y_{i}",
+                    new Vector3(cx * cellSize, floorY + roomH * 0.5f, cz * cellSize),
+                    new Vector3(thickness, roomH, thickness), colMat);
+            }
         }
     }
 
@@ -2427,65 +2774,114 @@ public class ProceduralLevelGenerator : MonoBehaviour
     {
         RectInt r = node.room;
         Transform parent = node.staticContainer != null ? node.staticContainer.transform : levelParent.transform;
+        float minX = (r.x - 0.5f) * cellSize;
+        float maxX = (r.xMax - 0.5f) * cellSize;
+        float minZ = (r.y - 0.5f) * cellSize;
+        float maxZ = (r.yMax - 0.5f) * cellSize;
         float floorY = node.floorElevation;
-        float platY = floorY + 1.8f;
+        float roomH = node.roomHeight;
+        Vector3 roomCenter = new Vector3((minX + maxX) * 0.5f, floorY + roomH * 0.5f, (minZ + maxZ) * 0.5f);
 
-        // 1. Plataforma elevada con patas de apoyo, estrictamente dentro del interior de la galería
-        float platW = Mathf.Clamp(r.width * cellSize * 0.35f, 3.6f, 8f);
-        float platD = Mathf.Clamp(r.height * cellSize * 0.32f, 3.2f, 7f);
-        float roomCenterX = (r.x + (r.width - 1) * 0.5f) * cellSize;
-        float roomCenterZ = (r.y + (r.height - 1) * 0.5f) * cellSize;
-        Vector3 platPos = new Vector3(roomCenterX - platW * 0.2f, platY, roomCenterZ);
+        // Construir la galería en un contenedor orientado al suelo real de la sala (funciona en las 6 orientaciones)
+        Vector3 grav = GravityEventManager.GetGravityVector(node.roomOrientation).normalized;
+        Vector3 roomUp = -grav;
+        Quaternion orientRot = Quaternion.FromToRotation(Vector3.up, roomUp);
 
+        // Calcular dimensiones locales (ancho, alto, profundidad) en el marco orientado
+        float spanX = maxX - minX;
+        float spanZ = maxZ - minZ;
+        float localH = Mathf.Abs(roomUp.y) > 0.5f ? roomH : (Mathf.Abs(roomUp.x) > 0.5f ? spanX : spanZ);
+        float localW = Mathf.Abs(roomUp.x) > 0.5f ? roomH : spanX;
+        float localD = Mathf.Abs(roomUp.z) > 0.5f ? roomH : spanZ;
+
+        // Punto base en el centro del suelo real de la sala
+        Vector3 realFloorCenter = roomCenter + grav * (localH * 0.5f);
+        GameObject galRoot = new GameObject("Galeria_Arquitectura_6D");
+        galRoot.transform.SetParent(parent, false);
+        galRoot.transform.position = realFloorCenter;
+        galRoot.transform.rotation = orientRot;
+
+        bool esGigante = localH >= 9f || localW >= 24f || localD >= 24f;
+        float platH = esGigante ? Mathf.Clamp(localH * 0.30f, 2.8f, 4.0f) : Mathf.Clamp(localH * 0.34f, 1.8f, 2.6f);
+        float platW = esGigante ? Mathf.Clamp(localW * 0.36f, 6.0f, 11.5f) : Mathf.Clamp(localW * 0.34f, 3.6f, 7.5f);
+        float platD = esGigante ? Mathf.Clamp(localD * 0.34f, 5.5f, 10.5f) : Mathf.Clamp(localD * 0.32f, 3.2f, 6.5f);
+
+        // Posicionar la plataforma cerca de la primera entrada real detectada (en coordenadas locales de galRoot)
+        Vector3 platLocalPos = new Vector3(-platW * 0.2f, platH, 0f);
+        if (TryFindFirstDoorWorldPos(node, out Vector3 doorWorld))
+        {
+            Vector3 doorLocal = galRoot.transform.InverseTransformPoint(doorWorld);
+            float maxOffX = Mathf.Max(0.5f, localW * 0.5f - platW * 0.5f - 1.2f);
+            float maxOffZ = Mathf.Max(0.5f, localD * 0.5f - platD * 0.5f - 1.2f);
+            platLocalPos = new Vector3(
+                Mathf.Clamp(doorLocal.x * 0.55f, -maxOffX, maxOffX),
+                platH,
+                Mathf.Clamp(doorLocal.z * 0.55f, -maxOffZ, maxOffZ));
+        }
+
+        // 1. Plataforma elevada con 4 soportes firmes hacia el suelo real
         GameObject plat = GameObject.CreatePrimitive(PrimitiveType.Cube);
         plat.name = "Galeria_Plataforma";
-        plat.transform.SetParent(parent, false);
-        plat.transform.position = platPos;
-        plat.transform.localScale = new Vector3(platW, 0.25f, platD);
+        plat.transform.SetParent(galRoot.transform, false);
+        plat.transform.localPosition = platLocalPos;
+        plat.transform.localScale = new Vector3(platW, 0.26f, platD);
         plat.GetComponent<Renderer>().sharedMaterial = floorMat;
         plat.isStatic = true;
         plat.layer = 6;
 
-        // 4 soportes bajo la plataforma para que no flote en el aire
-        float legH = 1.8f;
         float lx = platW * 0.44f;
         float lz = platD * 0.44f;
-        Vector3[] legOffsets = { new Vector3(-lx, -legH * 0.5f, -lz), new Vector3(lx, -legH * 0.5f, -lz), new Vector3(-lx, -legH * 0.5f, lz), new Vector3(lx, -legH * 0.5f, lz) };
+        Vector3[] legOffsets = {
+            new Vector3(-lx, -platH * 0.5f, -lz),
+            new Vector3( lx, -platH * 0.5f, -lz),
+            new Vector3(-lx, -platH * 0.5f,  lz),
+            new Vector3( lx, -platH * 0.5f,  lz)
+        };
         for (int li = 0; li < 4; li++)
         {
-            SpawnFaceToFaceColumn(parent, $"Galeria_Soporte_{li}", platPos + legOffsets[li], new Vector3(0.32f, legH, 0.32f), colMat);
+            GameObject leg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            leg.name = $"Galeria_Soporte_{li}";
+            leg.transform.SetParent(galRoot.transform, false);
+            leg.transform.localPosition = platLocalPos + legOffsets[li];
+            leg.transform.localScale = new Vector3(0.36f, platH, 0.36f);
+            leg.GetComponent<Renderer>().sharedMaterial = colMat;
+            leg.isStatic = true;
+            leg.layer = 6;
         }
 
-        // 2. Pseudo-escaleras (peldaños escalonados para subir cómodamente a la plataforma)
-        int steps = 5;
-        float stepH = 1.8f / steps;
-        float stepDepth = 0.7f;
-        Vector3 stairBase = platPos + new Vector3(platW * 0.5f + stepDepth * 0.5f, -1.8f, 0f);
+        // 2. Pseudo-escaleras (5 a 8 peldaños según la altura de la plataforma)
+        int steps = esGigante ? 8 : 5;
+        float stepH = platH / steps;
+        float stepDepth = 0.72f;
+        float stairDir = (platLocalPos.x <= 0f) ? 1f : -1f;
+        Vector3 stairBase = platLocalPos + new Vector3(stairDir * (platW * 0.5f + stepDepth * 0.5f), -platH, 0f);
         for (int s = 0; s < steps; s++)
         {
             float h = stepH * (s + 1);
             GameObject step = GameObject.CreatePrimitive(PrimitiveType.Cube);
             step.name = $"Galeria_Peldano_{s}";
-            step.transform.SetParent(parent, false);
-            step.transform.position = stairBase + new Vector3((steps - 1 - s) * stepDepth, h * 0.5f, 0f);
+            step.transform.SetParent(galRoot.transform, false);
+            step.transform.localPosition = stairBase + new Vector3(stairDir * (steps - 1 - s) * stepDepth, h * 0.5f, 0f);
             step.transform.localScale = new Vector3(stepDepth, h, Mathf.Min(2.4f, platD * 0.7f));
             step.GetComponent<Renderer>().sharedMaterial = floorMat;
             step.isStatic = true;
             step.layer = 6;
         }
 
-        // 3. Pilares auxiliares cerca de la subida (registrados en pillarCells para aceptar paneles y objetos)
-        int auxPillars = Random.Range(2, 4);
+        // 3. Pilares auxiliares cerca de la subida para auxiliarse al escalar
+        int auxPillars = esGigante ? Random.Range(4, 7) : Random.Range(2, 4);
         for (int i = 0; i < auxPillars; i++)
         {
-            int cx = Mathf.Clamp(r.x + 1 + i * 2, r.x + 1, r.xMax - 2);
-            int cz = Mathf.Clamp(r.y + r.height - 2, r.y + 1, r.yMax - 2);
-            Vector2Int cell = new Vector2Int(cx, cz);
-            if (pillarCells.Contains(cell)) continue;
-            pillarCells.Add(cell);
-            SpawnFaceToFaceColumn(parent, $"GaleriaPillar_{i}",
-                new Vector3(cx * cellSize, floorY + node.roomHeight * 0.5f, cz * cellSize),
-                new Vector3(0.8f, node.roomHeight, 0.8f), colMat);
+            float px = Mathf.Clamp(stairBase.x + stairDir * (i * 1.6f), -localW * 0.42f, localW * 0.42f);
+            float pz = (i % 2 == 0 ? 1f : -1f) * Mathf.Min(localD * 0.36f, platD * 0.5f + 1.4f);
+            GameObject aux = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            aux.name = $"GaleriaPillar_{i}";
+            aux.transform.SetParent(galRoot.transform, false);
+            aux.transform.localPosition = new Vector3(px, localH * 0.5f, pz);
+            aux.transform.localScale = new Vector3(0.9f, localH, 0.9f);
+            aux.GetComponent<Renderer>().sharedMaterial = colMat;
+            aux.isStatic = true;
+            aux.layer = 6;
         }
     }
 
@@ -2501,7 +2897,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
         float maxZ = (r.yMax - 0.5f) * cellSize;
         float spanX = maxX - minX;
         float spanZ = maxZ - minZ;
-        float thickness = Mathf.Clamp(cellSize * 0.22f, 0.5f, 0.9f);
+        // Columnas GRANDES en salas medianas (1.3m - 1.9m de grosor)
+        float thickness = Mathf.Clamp(cellSize * 0.75f, 1.3f, 1.9f);
 
         // Una sola orientación para todas las columnas de la sala (de una cara a la cara opuesta según el eje del techo)
         int axis = 0; // 0 = Y (suelo<->techo), 1 = X (oeste<->este), 2 = Z (sur<->norte)
@@ -2539,21 +2936,21 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 {
                     float len = roomH * lengthRatio;
                     float yPos = ceilingSign > 0 ? (floorY + roomH - len * 0.5f) : (floorY + len * 0.5f);
-                    colPos = new Vector3(Mathf.Lerp(minX + 1.2f, maxX - 1.2f, fa), yPos, Mathf.Lerp(minZ + 1.2f, maxZ - 1.2f, fb));
+                    colPos = new Vector3(Mathf.Lerp(minX + 1.5f, maxX - 1.5f, fa), yPos, Mathf.Lerp(minZ + 1.5f, maxZ - 1.5f, fb));
                     colScale = new Vector3(thickness, len, thickness);
                 }
                 else if (axis == 1) // Cara Oeste <-> Cara Este
                 {
                     float len = spanX * lengthRatio;
                     float xPos = ceilingSign > 0 ? (maxX - len * 0.5f) : (minX + len * 0.5f);
-                    colPos = new Vector3(xPos, Mathf.Lerp(floorY + 0.9f, floorY + roomH - 0.9f, fb), Mathf.Lerp(minZ + 1.2f, maxZ - 1.2f, fa));
+                    colPos = new Vector3(xPos, Mathf.Lerp(floorY + 1.1f, floorY + roomH - 1.1f, fb), Mathf.Lerp(minZ + 1.5f, maxZ - 1.5f, fa));
                     colScale = new Vector3(len, thickness, thickness);
                 }
                 else // Cara Sur <-> Cara Norte
                 {
                     float len = spanZ * lengthRatio;
                     float zPos = ceilingSign > 0 ? (maxZ - len * 0.5f) : (minZ + len * 0.5f);
-                    colPos = new Vector3(Mathf.Lerp(minX + 1.2f, maxX - 1.2f, fa), Mathf.Lerp(floorY + 0.9f, floorY + roomH - 0.9f, fb), zPos);
+                    colPos = new Vector3(Mathf.Lerp(minX + 1.5f, maxX - 1.5f, fa), Mathf.Lerp(floorY + 1.1f, floorY + roomH - 1.1f, fb), zPos);
                     colScale = new Vector3(thickness, thickness, len);
                 }
 
@@ -2583,47 +2980,60 @@ public class ProceduralLevelGenerator : MonoBehaviour
         float spanX = maxX - minX;
         float spanZ = maxZ - minZ;
 
-        // El grosor depende del tamaño de la habitación
+        // Grosor GRANDE dependiente del tamaño de la habitación (1.1m - 2.1m)
         float minDim = Mathf.Min(r.width, r.height);
-        float thickness = Mathf.Clamp(minDim * 0.15f, 0.45f, 1.2f);
-        float minSpacing = thickness + 1.4f;
+        float thickness = Mathf.Clamp(minDim * 0.22f, 1.1f, 2.1f);
+        float minGap = 1.15f; // Espacio garantizado entre columnas incluso entre ejes distintos (X, Y, Z)
         int maxCols = Random.Range(3, 8); // Máximo 7 columnas
 
-        List<Vector2> usedY = new List<Vector2>();
-        List<Vector2> usedX = new List<Vector2>();
-        List<Vector2> usedZ = new List<Vector2>();
+        List<Bounds> usedBounds3D = new List<Bounds>();
 
         int created = 0;
         int attempts = 0;
-        while (created < maxCols && attempts < 50)
+        while (created < maxCols && attempts < 80)
         {
             attempts++;
             int axis = Random.Range(0, 3); // 0 = Y (suelo<->techo), 1 = X (oeste<->este), 2 = Z (sur<->norte)
 
+            Vector3 colPos;
+            Vector3 colScale;
+            string colName;
             if (axis == 0)
             {
-                Vector2 p = new Vector2(Random.Range(minX + 1.2f, maxX - 1.2f), Random.Range(minZ + 1.2f, maxZ - 1.2f));
-                if (IsTooClose2D(usedY, p, minSpacing)) continue;
-                usedY.Add(p);
-                SpawnFaceToFaceColumn(parent, $"IrregularCol_Y_{created}", new Vector3(p.x, floorY + roomH * 0.5f, p.y), new Vector3(thickness, roomH, thickness), colMat);
-                created++;
+                float px = Random.Range(minX + 1.5f, maxX - 1.5f);
+                float pz = Random.Range(minZ + 1.5f, maxZ - 1.5f);
+                colPos = new Vector3(px, floorY + roomH * 0.5f, pz);
+                colScale = new Vector3(thickness, roomH, thickness);
+                colName = $"IrregularCol_Y_{created}";
             }
             else if (axis == 1)
             {
-                Vector2 p = new Vector2(Random.Range(floorY + 0.9f, floorY + roomH - 0.9f), Random.Range(minZ + 1.2f, maxZ - 1.2f));
-                if (IsTooClose2D(usedX, p, minSpacing)) continue;
-                usedX.Add(p);
-                SpawnFaceToFaceColumn(parent, $"IrregularCol_X_{created}", new Vector3((minX + maxX) * 0.5f, p.x, p.y), new Vector3(spanX, thickness, thickness), colMat);
-                created++;
+                float py = Random.Range(floorY + 1.1f, floorY + roomH - 1.1f);
+                float pz = Random.Range(minZ + 1.5f, maxZ - 1.5f);
+                colPos = new Vector3((minX + maxX) * 0.5f, py, pz);
+                colScale = new Vector3(spanX, thickness, thickness);
+                colName = $"IrregularCol_X_{created}";
             }
             else
             {
-                Vector2 p = new Vector2(Random.Range(minX + 1.2f, maxX - 1.2f), Random.Range(floorY + 0.9f, floorY + roomH - 0.9f));
-                if (IsTooClose2D(usedZ, p, minSpacing)) continue;
-                usedZ.Add(p);
-                SpawnFaceToFaceColumn(parent, $"IrregularCol_Z_{created}", new Vector3(p.x, p.y, (minZ + maxZ) * 0.5f), new Vector3(thickness, thickness, spanZ), colMat);
-                created++;
+                float px = Random.Range(minX + 1.5f, maxX - 1.5f);
+                float py = Random.Range(floorY + 1.1f, floorY + roomH - 1.1f);
+                colPos = new Vector3(px, py, (minZ + maxZ) * 0.5f);
+                colScale = new Vector3(thickness, thickness, spanZ);
+                colName = $"IrregularCol_Z_{created}";
             }
+
+            Bounds candidatePadded = new Bounds(colPos, colScale + Vector3.one * (minGap * 2f));
+            bool overlapsAny = false;
+            for (int b = 0; b < usedBounds3D.Count; b++)
+            {
+                if (usedBounds3D[b].Intersects(candidatePadded)) { overlapsAny = true; break; }
+            }
+            if (overlapsAny) continue;
+
+            usedBounds3D.Add(new Bounds(colPos, colScale));
+            SpawnFaceToFaceColumn(parent, colName, colPos, colScale, colMat);
+            created++;
         }
     }
 
@@ -2971,6 +3381,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
     /// </summary>
     void ConstruirConexionesVerticalesFisicas()
     {
+        if (usarGeneracion3DVolumetrica) return;
         Material matRampa = Resources.Load<Material>("Materials/Arquitectura3D_Rampa");
         if (matRampa == null) matRampa = floorMaterial != null ? floorMaterial : wallMaterial;
 
@@ -3850,16 +4261,23 @@ public class ProceduralLevelGenerator : MonoBehaviour
         startRoom = safeCandidates.Count > 0 ? safeCandidates[Random.Range(0, safeCandidates.Count)] : leafNodes[0];
         endRoom = null;
 
-        // Asignar categorías restantes solo a habitaciones que aún están como HabitacionComun (preservando CorredorSimple, Almacen y Galeria)
+        // Preservar categorías ya asignadas en generación 3D (Corredor, Almacén, Galería, Columnas) y asignar solo las pendientes
         for (int i = 0; i < leafNodes.Count; i++)
         {
             BSPNode n = leafNodes[i];
             if (n == null || n.archetype == RoomArchetype.SafeRoom) continue;
-            if (n.roomCategory == RoomCategory.CorredorSimple || n.roomCategory == RoomCategory.Almacen || n.roomCategory == RoomCategory.Galeria)
+            if (n.roomCategory == RoomCategory.ColumnasIrregulares)
+            {
+                // En columnas irregulares, el techo puede estar en cualquiera de las 6 caras
+                n.roomOrientation = (RoomGravityOrientation)Random.Range(0, 6);
+                continue;
+            }
+            if (n.roomCategory == RoomCategory.ColumnasUniformes || n.roomCategory == RoomCategory.CorredorSimple
+                || n.roomCategory == RoomCategory.Almacen || n.roomCategory == RoomCategory.Galeria)
                 continue;
 
-            // Las salas de pilares/columnas no pueden ser pequeñas: requieren al menos tamaño medio (>= 5x5 celdas)
-            bool esTamanoMedio = n.room.width >= 5 && n.room.height >= 5;
+            // Las salas de pilares/columnas no pueden ser pequeñas: requieren al menos tamaño medio (>= 6x6 celdas)
+            bool esTamanoMedio = n.room.width >= 6 && n.room.height >= 6;
             if (!esTamanoMedio)
             {
                 n.roomCategory = RoomCategory.HabitacionComun;
@@ -3878,7 +4296,6 @@ public class ProceduralLevelGenerator : MonoBehaviour
             else
             {
                 n.roomCategory = RoomCategory.ColumnasIrregulares;
-                // En columnas irregulares, el techo puede estar en cualquiera de las 6 caras
                 n.roomOrientation = (RoomGravityOrientation)Random.Range(0, 6);
             }
         }
@@ -3892,6 +4309,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
     void SpawnElements()
     {
         if (leafNodes.Count < 2) return;
+
+        // Sincronizar colliders de geometría recién construida para validar soporte físico de CuadroDeLuz
+        Physics.SyncTransforms();
 
         // Start y End room ya fueron calculados en SelectSpecialRooms()
         if (allRoomData == null) allRoomData = new List<RoomData>();
@@ -3922,6 +4342,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             RoomData rd = roomTrigger.AddComponent<RoomData>();
             rd.areaSize = r.width * r.height;
             rd.roomCategory = leafNodes[i].roomCategory;
+            rd.sizeTier = leafNodes[i].sizeTier;
             rd.archetype = leafNodes[i].archetype;
             rd.archetypeIntensity = leafNodes[i].archetypeIntensity;
             rd.layerIndex = leafNodes[i].layerIndex;
@@ -3950,7 +4371,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             population.maxEnemiesInRoom = enemiesPerRoom;
             population.allowSpawn = roomEntitiesEnabled && currentLevel > 0
                 && leafNodes[i] != endRoom && rd.archetype != RoomArchetype.SafeRoom
-                && !IsWithinSafeRoomRadius(rd.FloorCenter, 50f);
+                && !IsWithinSafeRoomRadius(rd.FloorCenter, 20f);
             
             // Asignar el contenedor de geometría para culling (permanece bajo levelParent para garantizar colisionadores estáticos sólidos puros)
             rd.geometryContainer = leafNodes[i].geometryContainer;
@@ -4005,54 +4426,101 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 if (leafNodes[i].archetype == RoomArchetype.SuperIlluminated) rd.illuminationLevel = 1.0f;
                 else if (leafNodes[i].archetype == RoomArchetype.SafeRoom) rd.illuminationLevel = 0.85f; // Habitación segura totalmente iluminada
                 
-                // ÚNICA iluminación real de la sala: Entidades Esenciales CuadroDeLuz en el techo (sin luces artificiales flotantes)
+                // ÚNICA iluminación real de la sala: Entidades Esenciales CuadroDeLuz en el TECHO REAL según roomOrientation
                 Transform lightParent = leafNodes[i].dynamicContainer != null ? leafNodes[i].dynamicContainer.transform : levelParent.transform;
-                float ceilingY = leafNodes[i].floorElevation + leafNodes[i].roomHeight - 0.04f;
-                Vector3 cuadroPos = new Vector3(spaceCenter.x, ceilingY, spaceCenter.z);
-                Bounds ceilingBounds = new Bounds(
-                    cuadroPos,
-                    new Vector3(Mathf.Max(2f, r.width * cellSize - 1.5f), 0.5f, Mathf.Max(2f, r.height * cellSize - 1.5f)));
+                GetRoomCeilingSurface(leafNodes[i], out Vector3 cuadroPos, out Vector3 ceilingNormal, out Bounds ceilingBounds, out Vector3 panelScale);
 
                 float cuadroRange = Mathf.Clamp(Mathf.Max(r.width, r.height) * cellSize * 0.65f, 7f, 16f);
                 float cuadroIntensity = Mathf.Clamp(rd.illuminationLevel * 9.5f, 5f, 12f);
                 bool isSafe = leafNodes[i].archetype == RoomArchetype.SafeRoom;
                 Color? cuadroColor = isSafe ? new Color(0.74f, 1f, 0.9f) : (Color?)null;
 
+                Bounds roomVolBounds = new Bounds(
+                    new Vector3((r.x + (r.width - 1) * 0.5f) * cellSize, leafNodes[i].floorElevation + leafNodes[i].roomHeight * 0.5f, (r.y + (r.height - 1) * 0.5f) * cellSize),
+                    new Vector3(r.width * cellSize + 1f, leafNodes[i].roomHeight + 1f, r.height * cellSize + 1f));
+
                 if (leafNodes[i].roomCategory == RoomCategory.Almacen)
                 {
-                    // Luz heterogénea en Almacenes (2-3 Cuadros de Luz; algunos estáticos permanentes, otros vivos)
+                    // Luz heterogénea en Almacenes (2-3 Cuadros de Luz anclados a superficie sólida del techo real)
                     int lightsAlmacen = Random.Range(2, 4);
+                    Vector3 almacenScale = new Vector3(cellSize * 0.55f, 0.08f, cellSize * 0.55f);
                     for (int li = 0; li < lightsAlmacen; li++)
                     {
-                        Vector3 heteroPos = new Vector3(
-                            Random.Range(r.x + 1, Mathf.Max(r.x + 2, r.xMax - 1)) * cellSize,
-                            ceilingY,
-                            Random.Range(r.y + 1, Mathf.Max(r.y + 2, r.yMax - 1)) * cellSize);
+                        float hx = Mathf.Abs(ceilingNormal.x) > 0.5f ? cuadroPos.x : Random.Range(ceilingBounds.min.x + 0.8f, Mathf.Max(ceilingBounds.min.x + 0.8f, ceilingBounds.max.x - 0.8f));
+                        float hy = Mathf.Abs(ceilingNormal.y) > 0.5f ? cuadroPos.y : Random.Range(ceilingBounds.min.y + 0.8f, Mathf.Max(ceilingBounds.min.y + 0.8f, ceilingBounds.max.y - 0.8f));
+                        float hz = Mathf.Abs(ceilingNormal.z) > 0.5f ? cuadroPos.z : Random.Range(ceilingBounds.min.z + 0.8f, Mathf.Max(ceilingBounds.min.z + 0.8f, ceilingBounds.max.z - 0.8f));
+                        Vector3 heteroPos = new Vector3(hx, hy, hz);
+                        if (!TrySnapCuadroToSolidCeiling(heteroPos, ceilingNormal, ceilingBounds, almacenScale, out Vector3 snappedPos))
+                            continue;
                         bool permanentStatic = (li == 0) || Random.value < 0.45f;
                         CuadroDeLuz.Create(
-                            heteroPos,
-                            new Vector3(cellSize * 0.55f, 0.08f, cellSize * 0.55f),
+                            snappedPos,
+                            almacenScale,
                             ceilingBounds,
                             lightParent,
                             cuadroIntensity * Random.Range(0.55f, 1.35f),
                             cuadroRange * Random.Range(0.65f, 1.1f),
                             permanentStatic,
-                            cuadroColor);
+                            cuadroColor,
+                            ceilingNormal,
+                            roomVolBounds);
                     }
                 }
                 else
                 {
-                    // En habitaciones seguras siempre son estáticos; en el resto ~45% son estáticos permanentes
-                    bool permanentStatic = isSafe || Random.value < 0.45f;
-                    CuadroDeLuz.Create(
-                        cuadroPos,
-                        new Vector3(cellSize * 0.65f, 0.08f, cellSize * 0.65f),
-                        ceilingBounds,
-                        lightParent,
-                        isSafe ? 11f : cuadroIntensity,
-                        isSafe ? Mathf.Max(cuadroRange, 18f) : cuadroRange,
-                        permanentStatic,
-                        cuadroColor);
+                    // Distribuir Cuadros de Luz reales en cuadrícula sobre el techo relativo (anclados a superficie sólida)
+                    Vector3 axisU, axisV;
+                    float spanU, spanV;
+                    if (Mathf.Abs(ceilingNormal.y) > 0.5f)
+                    {
+                        axisU = Vector3.right; spanU = ceilingBounds.size.x;
+                        axisV = Vector3.forward; spanV = ceilingBounds.size.z;
+                    }
+                    else if (Mathf.Abs(ceilingNormal.x) > 0.5f)
+                    {
+                        axisU = Vector3.forward; spanU = ceilingBounds.size.z;
+                        axisV = Vector3.up; spanV = ceilingBounds.size.y;
+                    }
+                    else
+                    {
+                        axisU = Vector3.right; spanU = ceilingBounds.size.x;
+                        axisV = Vector3.up; spanV = ceilingBounds.size.y;
+                    }
+
+                    int countU = spanU >= 22f ? 3 : (spanU >= 12f ? 2 : 1);
+                    int countV = spanV >= 22f ? 3 : (spanV >= 12f ? 2 : 1);
+                    if (leafNodes[i].sizeTier == RoomSizeTier.Mediana && countU == 1 && countV == 1)
+                    {
+                        if (spanU >= spanV) countU = 2; else countV = 2;
+                    }
+
+                    int totalFixtures = countU * countV;
+                    float perIntensity = isSafe ? 10f : (cuadroIntensity / Mathf.Sqrt(totalFixtures));
+                    float perRange = isSafe ? Mathf.Max(cuadroRange, 18f) : cuadroRange;
+
+                    for (int iu = 0; iu < countU; iu++)
+                    {
+                        float tu = countU == 1 ? 0f : Mathf.Lerp(-0.28f, 0.28f, iu / (float)(countU - 1));
+                        for (int iv = 0; iv < countV; iv++)
+                        {
+                            float tv = countV == 1 ? 0f : Mathf.Lerp(-0.28f, 0.28f, iv / (float)(countV - 1));
+                            Vector3 fPos = cuadroPos + axisU * (tu * spanU) + axisV * (tv * spanV);
+                            if (!TrySnapCuadroToSolidCeiling(fPos, ceilingNormal, ceilingBounds, panelScale, out Vector3 snappedPos))
+                                continue;
+                            bool permanentStatic = isSafe || Random.value < 0.45f;
+                            CuadroDeLuz.Create(
+                                snappedPos,
+                                panelScale,
+                                ceilingBounds,
+                                lightParent,
+                                perIntensity,
+                                perRange,
+                                permanentStatic,
+                                cuadroColor,
+                                ceilingNormal,
+                                roomVolBounds);
+                        }
+                    }
                 }
             }
             else
@@ -4235,12 +4703,23 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
             if (spawnOnWall && TryPickWallSurfaceInRoom(randomNode, out Vector2Int wallFloorCell, out Vector3 wallNormal))
             {
-                float maxWallY = Mathf.Max(1.2f, randomNode.roomHeight - 1.0f);
-                float wallY = randomNode.floorElevation + Random.Range(1.0f, maxWallY);
-                Vector3 cellCenter = new Vector3(wallFloorCell.x * cellSize, wallY, wallFloorCell.y * cellSize);
-                spawnPos = cellCenter - wallNormal * (cellSize * 0.48f);
-                // Orientar la base del objeto contra la pared (Vector3.up apunta hacia adentro de la sala)
-                spawnRot = Quaternion.FromToRotation(Vector3.up, wallNormal) * Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+                // Si esta pared corresponde al TECHO REAL de una sala común o segura rotada, caer al suelo en su lugar
+                bool isRealCeilingWall = (randomNode.roomCategory == RoomCategory.HabitacionComun || randomNode.roomCategory == RoomCategory.HabitacionSegura)
+                    && Vector3.Dot(wallNormal, GravityEventManager.GetGravityVector(rOrient)) > 0.5f;
+                if (isRealCeilingWall)
+                {
+                    spawnPos = new Vector3(spawnX, randomNode.floorElevation, spawnZ);
+                    spawnRot = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+                }
+                else
+                {
+                    float maxWallY = Mathf.Max(1.2f, randomNode.roomHeight - 1.0f);
+                    float wallY = randomNode.floorElevation + Random.Range(1.0f, maxWallY);
+                    Vector3 cellCenter = new Vector3(wallFloorCell.x * cellSize, wallY, wallFloorCell.y * cellSize);
+                    spawnPos = cellCenter - wallNormal * (cellSize * 0.48f);
+                    // Orientar la base del objeto contra la pared (Vector3.up apunta hacia adentro de la sala)
+                    spawnRot = Quaternion.FromToRotation(Vector3.up, wallNormal) * Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+                }
             }
             else if (spawnOnCeiling)
             {
@@ -4507,43 +4986,55 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
         RectInt r = node.room;
         Transform parent = node.dynamicContainer != null ? node.dynamicContainer.transform : levelParent.transform;
-        GameObject borderRoot = new GameObject("SafeRoom_Perimeter");
-        borderRoot.transform.SetParent(parent, false);
-
         float minX = (r.x - 0.44f) * cellSize;
         float maxX = (r.x + r.width - 0.56f) * cellSize;
         float minZ = (r.y - 0.44f) * cellSize;
         float maxZ = (r.y + r.height - 0.56f) * cellSize;
-        float widthX = Mathf.Max(0.5f, maxX - minX);
-        float depthZ = Mathf.Max(0.5f, maxZ - minZ);
-        float midX = (minX + maxX) * 0.5f;
-        float midZ = (minZ + maxZ) * 0.5f;
-        float yLine = node.floorElevation + 0.03f;
+        float spanX = Mathf.Max(0.5f, maxX - minX);
+        float spanZ = Mathf.Max(0.5f, maxZ - minZ);
+        float spanY = Mathf.Max(1.0f, node.roomHeight - 0.24f);
+        Vector3 roomCenter = new Vector3((minX + maxX) * 0.5f, node.floorElevation + node.roomHeight * 0.5f, (minZ + maxZ) * 0.5f);
+
+        // Orientar el perímetro y las 4 balizas sobre el SUELO REAL según node.roomOrientation
+        Vector3 grav = GravityEventManager.GetGravityVector(node.roomOrientation).normalized;
+        Vector3 roomUp = -grav;
+        float localH = Mathf.Abs(roomUp.y) > 0.5f ? node.roomHeight : (Mathf.Abs(roomUp.x) > 0.5f ? spanX : spanZ);
+        float widthX = Mathf.Abs(roomUp.x) > 0.5f ? spanY : spanX;
+        float depthZ = Mathf.Abs(roomUp.z) > 0.5f ? spanY : spanZ;
+
+        GameObject borderRoot = new GameObject("SafeRoom_Perimeter");
+        borderRoot.transform.SetParent(parent, false);
+        borderRoot.transform.position = roomCenter + grav * (localH * 0.5f);
+        borderRoot.transform.rotation = Quaternion.FromToRotation(Vector3.up, roomUp);
+
+        float halfW = widthX * 0.5f;
+        float halfD = depthZ * 0.5f;
+        float yLine = 0.03f;
         float stripW = 0.22f;
         float stripH = 0.04f;
 
-        CreateSafeStrip(borderRoot.transform, "SafeBorder_South", new Vector3(midX, yLine, minZ), new Vector3(widthX + stripW, stripH, stripW));
-        CreateSafeStrip(borderRoot.transform, "SafeBorder_North", new Vector3(midX, yLine, maxZ), new Vector3(widthX + stripW, stripH, stripW));
-        CreateSafeStrip(borderRoot.transform, "SafeBorder_West", new Vector3(minX, yLine, midZ), new Vector3(stripW, stripH, depthZ));
-        CreateSafeStrip(borderRoot.transform, "SafeBorder_East", new Vector3(maxX, yLine, midZ), new Vector3(stripW, stripH, depthZ));
+        CreateSafeStrip(borderRoot.transform, "SafeBorder_South", new Vector3(0f, yLine, -halfD), new Vector3(widthX + stripW, stripH, stripW));
+        CreateSafeStrip(borderRoot.transform, "SafeBorder_North", new Vector3(0f, yLine, halfD), new Vector3(widthX + stripW, stripH, stripW));
+        CreateSafeStrip(borderRoot.transform, "SafeBorder_West", new Vector3(-halfW, yLine, 0f), new Vector3(stripW, stripH, depthZ));
+        CreateSafeStrip(borderRoot.transform, "SafeBorder_East", new Vector3(halfW, yLine, 0f), new Vector3(stripW, stripH, depthZ));
 
-        // Balizas sutiles en las 4 esquinas para identificar el dominio desde los pasillos
+        // Balizas sutiles en las 4 esquinas del suelo real
         float postH = 0.9f;
-        float postY = node.floorElevation + postH * 0.5f;
+        float postY = postH * 0.5f;
         Vector3 postScale = new Vector3(0.16f, postH, 0.16f);
-        CreateSafeStrip(borderRoot.transform, "SafeCorner_SW", new Vector3(minX, postY, minZ), postScale);
-        CreateSafeStrip(borderRoot.transform, "SafeCorner_SE", new Vector3(maxX, postY, minZ), postScale);
-        CreateSafeStrip(borderRoot.transform, "SafeCorner_NW", new Vector3(minX, postY, maxZ), postScale);
-        CreateSafeStrip(borderRoot.transform, "SafeCorner_NE", new Vector3(maxX, postY, maxZ), postScale);
+        CreateSafeStrip(borderRoot.transform, "SafeCorner_SW", new Vector3(-halfW, postY, -halfD), postScale);
+        CreateSafeStrip(borderRoot.transform, "SafeCorner_SE", new Vector3(halfW, postY, -halfD), postScale);
+        CreateSafeStrip(borderRoot.transform, "SafeCorner_NW", new Vector3(-halfW, postY, halfD), postScale);
+        CreateSafeStrip(borderRoot.transform, "SafeCorner_NE", new Vector3(halfW, postY, halfD), postScale);
     }
 
-    void CreateSafeStrip(Transform parent, string name, Vector3 pos, Vector3 scale)
+    void CreateSafeStrip(Transform parent, string name, Vector3 localPos, Vector3 scale)
     {
         GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
         strip.name = name;
         Destroy(strip.GetComponent<Collider>());
         strip.transform.SetParent(parent, false);
-        strip.transform.position = pos;
+        strip.transform.localPosition = localPos;
         strip.transform.localScale = scale;
         strip.GetComponent<Renderer>().sharedMaterial = safePerimeterMaterial;
     }

@@ -220,7 +220,7 @@ public class WorldEventsManager : MonoBehaviour
         {
             RoomData r = rooms[i];
             if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
-            if (ProceduralLevelGenerator.Instance != null && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.FloorCenter, 50f)) continue;
+            if (ProceduralLevelGenerator.Instance != null && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.FloorCenter, 20f)) continue;
             candidates.Add(r);
         }
         if (candidates.Count == 0) return;

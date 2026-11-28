@@ -12,6 +12,13 @@ public enum RoomCategory
     Galeria
 }
 
+public enum RoomSizeTier
+{
+    Pequena = 1, // Máximo 1 sala conectable por cara
+    Mediana = 2, // Máximo 2 salas conectables por cara
+    Grande = 3   // Máximo 3 salas conectables por cara
+}
+
 public enum RoomArchetype
 {
     Normal,
@@ -28,7 +35,9 @@ public class RoomData : MonoBehaviour
 {
     [Header("Arquetipo")]
     public RoomCategory roomCategory = RoomCategory.HabitacionComun;
+    public RoomSizeTier sizeTier = RoomSizeTier.Pequena;
     public RoomArchetype archetype = RoomArchetype.Normal;
+    public int MaxConnectionsPerFace => (int)sizeTier;
     [Range(0f, 1f)]
     public float archetypeIntensity = 0f;
 
