@@ -89,7 +89,15 @@ public class BallisticPredictor : MonoBehaviour
                 nearest = hits[i]; nearestDistance = hits[i].distance; found = true;
             }
         }
-        if (found) fraction = Mathf.Clamp01(nearestDistance / distance);
+        if (found)
+        {
+            fraction = Mathf.Clamp01(nearestDistance / distance);
+            if (nearestDistance <= 0f)
+            {
+                nearest.point = from;
+                nearest.normal = -delta / distance;
+            }
+        }
         return found;
     }
 

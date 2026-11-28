@@ -228,18 +228,25 @@ public class PlayerPowerState : MonoBehaviour
         return true;
     }
 
+    private float nextContactDamageTime;
+
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
-        if (!IsEmpowered) return;
+        if (!IsEmpowered || Time.time < nextContactDamageTime) return;
 
         EnemyHealth health = hit.collider.GetComponentInParent<EnemyHealth>();
         if (health != null && !health.IsDead)
         {
+            nextContactDamageTime = Time.time + 0.35f;
             health.TakeDamage(CurrentDamage, hit.point);
             return;
         }
 
-        TryDefeat(hit.collider.GetComponentInParent<EnemyAIController>());
-        hit.collider.SendMessageUpwards("Defeat", SendMessageOptions.DontRequireReceiver);
+        EnemyAIController enemy = hit.collider.GetComponentInParent<EnemyAIController>();
+        if (enemy != null)
+        {
+            nextContactDamageTime = Time.time + 0.35f;
+            TryDefeat(enemy);
+        }
     }
 }

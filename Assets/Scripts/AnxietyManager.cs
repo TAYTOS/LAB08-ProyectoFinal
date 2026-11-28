@@ -6,8 +6,24 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
 
+public enum TraumaType
+{
+    Presuntivo, // Highlight Amarillo, 50% de efectividad, se elimina al terminar el nivel
+    Efectivo    // Highlight Rojo, 100% de efectividad, aumenta ansiedad al obtenerlo (+35), se cura al mantenerse estable bajo sus efectos
+}
+
+[System.Serializable]
+public class ActiveTrauma
+{
+    public PhobiaType phobia;
+    public TraumaType type;
+    public float timeStableUnderEffect = 0f;
+}
+
 public class AnxietyManager : MonoBehaviour
 {
+    public static AnxietyManager Instance;
+
     [Header("Estado de Ansiedad")]
     [Range(0, 100)]
     public float currentAnxiety = 0f;
@@ -16,8 +32,10 @@ public class AnxietyManager : MonoBehaviour
     [Tooltip("Tasa a la que se recupera la ansiedad (se reduce) por segundo en estado de relajación.")]
     public float baseRecoveryRate = 8f;
     
-    [Header("Fobias del Jugador")]
-    [Tooltip("Añade aquí las fobias que sufre el jugador para que afecten su nivel de ansiedad.")]
+    [Header("Fobias y Traumas del Jugador")]
+    [Tooltip("Lista de traumas activos del jugador (Presuntivos al 50% y Efectivos al 100%).")]
+    public List<ActiveTrauma> activeTraumas = new List<ActiveTrauma>();
+    [Tooltip("Añade aquí las fobias que sufre el jugador para que afecten su nivel de ansiedad (sincronizado con activeTraumas).")]
     public List<PhobiaType> activePhobias = new List<PhobiaType>();
     
     [Header("Configuración de Consecuencias")]
@@ -123,41 +141,146 @@ public class AnxietyManager : MonoBehaviour
     private ColorAdjustments colorAdjustments;
     private float smoothedAnxietyRate = 0f;
 
+    void Awake()
+    {
+        Instance = this;
+    }
+
     void Start()
     {
-        AssignRandomPhobias();
+        // El jugador comienza la partida sin ningún trauma activo
+        activeTraumas.Clear();
+        activePhobias.Clear();
         SetupAnxietyVisuals();
     }
 
-    void AssignRandomPhobias()
+    public void AddTrauma(PhobiaType phobia, TraumaType type)
     {
-        activePhobias.Clear();
-        
-        System.Array phobiaValues = System.Enum.GetValues(typeof(PhobiaType));
-        List<PhobiaType> allPhobias = new List<PhobiaType>();
-        foreach (PhobiaType p in phobiaValues)
+        ActiveTrauma existing = activeTraumas.Find(t => t.phobia == phobia);
+        if (existing != null)
         {
-            allPhobias.Add(p);
+            // Si ya tiene un trauma presuntivo y sufre la versión efectiva, se eleva a Efectivo
+            if (type == TraumaType.Efectivo && existing.type == TraumaType.Presuntivo)
+            {
+                existing.type = TraumaType.Efectivo;
+                existing.timeStableUnderEffect = 0f;
+                AddAnxiety(35f); // Incremento considerable inmediato de ansiedad
+                if (AnxietyUI.Instance != null)
+                {
+                    AnxietyUI.Instance.MostrarNotificacionTrauma($"¡TRAUMA ELEVADO A EFECTIVO: {phobia} (+35 Ansiedad)!", new Color(1f, 0.2f, 0.2f));
+                }
+            }
+            return;
         }
 
-        int numPhobias = Random.Range(2, 4); // 2 a 3 fobias
-        
-        // Mezclar lista (Fisher-Yates)
-        for (int i = 0; i < allPhobias.Count; i++)
-        {
-            PhobiaType temp = allPhobias[i];
-            int randomIndex = Random.Range(i, allPhobias.Count);
-            allPhobias[i] = allPhobias[randomIndex];
-            allPhobias[randomIndex] = temp;
-        }
+        ActiveTrauma nuevo = new ActiveTrauma { phobia = phobia, type = type };
+        activeTraumas.Add(nuevo);
+        if (!activePhobias.Contains(phobia)) activePhobias.Add(phobia);
 
-        // Asignar fobias
-        for (int i = 0; i < numPhobias && i < allPhobias.Count; i++)
+        if (type == TraumaType.Efectivo)
         {
-            activePhobias.Add(allPhobias[i]);
+            AddAnxiety(35f); // Aumento considerable del nivel de ansiedad
+            if (AnxietyUI.Instance != null)
+            {
+                AnxietyUI.Instance.MostrarNotificacionTrauma($"¡NUEVO TRAUMA EFECTIVO: {phobia} (+35 Ansiedad)!", new Color(1f, 0.2f, 0.2f));
+            }
+            Debug.Log($"¡Trauma Efectivo adquirido: {phobia} (+35 Ansiedad)!");
         }
-        
-        Debug.Log("Fobias aleatorias asignadas: " + string.Join(", ", activePhobias));
+        else
+        {
+            if (AnxietyUI.Instance != null)
+            {
+                AnxietyUI.Instance.MostrarNotificacionTrauma($"Nuevo Trauma Presuntivo: {phobia} (50% Efectividad)", new Color(1f, 0.9f, 0.2f));
+            }
+            Debug.Log($"Trauma Presuntivo adquirido: {phobia} (50% efectividad)");
+        }
+    }
+
+    public void InflictEffectiveTrauma(PhobiaType phobia, string motivo = "")
+    {
+        AddTrauma(phobia, TraumaType.Efectivo);
+        if (!string.IsNullOrEmpty(motivo)) LastFearReason = motivo;
+    }
+
+    public bool HasTrauma(PhobiaType phobia)
+    {
+        return activeTraumas.Exists(t => t.phobia == phobia);
+    }
+
+    public float GetPhobiaEffectiveness(PhobiaType phobia)
+    {
+        ActiveTrauma trauma = activeTraumas.Find(t => t.phobia == phobia);
+        if (trauma == null) return 0f;
+        return trauma.type == TraumaType.Presuntivo ? 0.5f : 1.0f;
+    }
+
+    /// <summary>
+    /// Elimina todos los traumas presuntivos al finalizar el nivel.
+    /// </summary>
+    public void ClearPresumptiveTraumas()
+    {
+        for (int i = activeTraumas.Count - 1; i >= 0; i--)
+        {
+            if (activeTraumas[i].type == TraumaType.Presuntivo)
+            {
+                activePhobias.Remove(activeTraumas[i].phobia);
+                activeTraumas.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Los traumas efectivos solo se curan si el jugador se mantiene en un grado relativamente estable de ansiedad
+    /// mientras se encuentra bajo los efectos ambientales de dicha fobia.
+    /// </summary>
+    void UpdateTraumaHealing()
+    {
+        if (isDead || activeTraumas.Count == 0) return;
+
+        for (int i = activeTraumas.Count - 1; i >= 0; i--)
+        {
+            ActiveTrauma trauma = activeTraumas[i];
+            if (trauma.type != TraumaType.Efectivo) continue;
+
+            bool bajoEfecto = IsUnderPhobiaEffect(trauma.phobia);
+            // Grado relativamente estable de ansiedad (ansiedad baja-moderada y sin incrementos descontrolados)
+            bool estaEstable = currentAnxiety <= 45f && smoothedAnxietyRate <= 1.5f;
+
+            if (bajoEfecto && estaEstable)
+            {
+                trauma.timeStableUnderEffect += Time.deltaTime;
+                if (trauma.timeStableUnderEffect >= 6.0f) // 6 segundos consecutivos manteniendo la calma bajo la fobia
+                {
+                    Debug.Log($"¡Trauma efectivo superado y curado: {trauma.phobia}!");
+                    if (AnxietyUI.Instance != null)
+                    {
+                        AnxietyUI.Instance.MostrarNotificacionTrauma($"¡HAS SUPERADO TU TRAUMA: {trauma.phobia}!", new Color(0.2f, 1f, 0.5f));
+                    }
+                    activePhobias.Remove(trauma.phobia);
+                    activeTraumas.RemoveAt(i);
+                }
+            }
+            else
+            {
+                trauma.timeStableUnderEffect = Mathf.Max(0f, trauma.timeStableUnderEffect - Time.deltaTime);
+            }
+        }
+    }
+
+    public bool IsUnderPhobiaEffect(PhobiaType phobia)
+    {
+        if (currentRoom == null || currentRoom.archetype == RoomArchetype.SafeRoom) return false;
+        switch (phobia)
+        {
+            case PhobiaType.Claustrophobia:
+                return currentRoom.areaSize < 40f;
+            case PhobiaType.Nyctophobia:
+                return currentRoom.illuminationLevel < 0.4f;
+            case PhobiaType.Agoraphobia:
+                return currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3;
+            default:
+                return false;
+        }
     }
 
     void SetupAnxietyVisuals()
@@ -236,6 +359,7 @@ public class AnxietyManager : MonoBehaviour
 
         // Se ejecuta cada frame, es ligero
         CalculateEnvironmentalAnxiety();
+        UpdateTraumaHealing();
         CheckConsequences();
 
         // Si la ansiedad bajó por debajo del umbral crítico, desaparecer paredes y distorsiones no procedurales
@@ -327,6 +451,36 @@ public class AnxietyManager : MonoBehaviour
 
     void UpdateRoomVisibility()
     {
+        if (DynamicLevelRenderer.Instance != null)
+        {
+            if (cachedRooms == null || cachedRooms.Length == 0) cachedRooms = FindObjectsByType<RoomData>(FindObjectsSortMode.None);
+            if (cachedRooms != null)
+            {
+                for (int i = 0; i < cachedRooms.Length; i++)
+                {
+                    RoomData r = cachedRooms[i];
+                    if (r == null) continue;
+                    bool visibleNow = DynamicLevelRenderer.Instance.IsRoomVisible(r);
+                    if (visibleNow)
+                    {
+                        if (!currentlyVisibleRooms.Contains(r))
+                        {
+                            currentlyVisibleRooms.Add(r);
+                            if (currentAnxiety >= criticalThreshold && r.isVisited && r.illuminationLevel > 0f && Random.value < 0.15f)
+                            {
+                                CorruptRoom(r);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        currentlyVisibleRooms.Remove(r);
+                    }
+                }
+            }
+            return;
+        }
+
         if (cachedRooms == null || cachedRooms.Length == 0)
         {
             cachedRooms = FindObjectsOfType<RoomData>();
@@ -441,27 +595,19 @@ public class AnxietyManager : MonoBehaviour
         // Por defecto, si el ambiente es normal, el jugador se recupera según su tasa base
         float anxietyChange = -baseRecoveryRate; 
 
-        // Evaluamos fobias basadas en el cuarto
-        if (activePhobias.Contains(PhobiaType.Claustrophobia))
-        {
-            // Cuartos con área pequeña (menor a 40 unidades cuadradas, por ejemplo 6x6 aprox)
-            if (currentRoom.areaSize < 40f) 
-                anxietyChange += 8f; 
-        }
+        // Evaluamos fobias basadas en el cuarto ponderadas por su efectividad (Presuntivo = 50%, Efectivo = 100%)
+        // Tasas calibradas para superar baseRecoveryRate (8/s) en Efectivo y presionar en Presuntivo
+        float claFactor = GetPhobiaEffectiveness(PhobiaType.Claustrophobia);
+        if (claFactor > 0f && currentRoom.areaSize < 40f)
+            anxietyChange += 14f * claFactor;
 
-        if (activePhobias.Contains(PhobiaType.Nyctophobia))
-        {
-            // Cuartos oscuros
-            if (currentRoom.illuminationLevel < 0.4f)
-                anxietyChange += 10f;
-        }
+        float nycFactor = GetPhobiaEffectiveness(PhobiaType.Nyctophobia);
+        if (nycFactor > 0f && currentRoom.illuminationLevel < 0.4f)
+            anxietyChange += 16f * nycFactor;
 
-        if (activePhobias.Contains(PhobiaType.Agoraphobia))
-        {
-            // Cuartos muy grandes o con muchas puertas (sentimiento de exposición)
-            if (currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3)
-                anxietyChange += 6f;
-        }
+        float agoFactor = GetPhobiaEffectiveness(PhobiaType.Agoraphobia);
+        if (agoFactor > 0f && (currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3))
+            anxietyChange += 12f * agoFactor;
 
         // Aplicamos el cambio
         currentAnxiety = Mathf.Clamp(currentAnxiety + anxietyChange * Time.deltaTime, 0f, maxAnxiety);
@@ -476,7 +622,7 @@ public class AnxietyManager : MonoBehaviour
         CienpiesPeludoGigante montura = Object.FindAnyObjectByType<CienpiesPeludoGigante>();
         if (montura != null && montura.JugadorEstaMontado)
         {
-            AddAnxiety(-maxAnxiety * 0.03f * 0.2f);
+            Calm(maxAnxiety * 0.03f * 0.2f);
             return;
         }
 
@@ -502,6 +648,10 @@ public class AnxietyManager : MonoBehaviour
             {
                 AddAnxiety(maxAnxiety * 0.08f * 0.2f);
                 LastFearReason = "Mirada prolongada a una entidad hostil";
+                if (!HasTrauma(PhobiaType.Nyctophobia))
+                {
+                    InflictEffectiveTrauma(PhobiaType.Nyctophobia, "Mirada prolongada al horror de la entidad");
+                }
             }
         }
         else { gazedEntity = null; gazeDuration = 0f; }
@@ -516,6 +666,10 @@ public class AnxietyManager : MonoBehaviour
                     if (EntityManager.Instance.IsHostileEntity(entity))
                     {
                         AddAnxiety(maxAnxiety * 0.02f * 0.2f);
+                        if (!HasTrauma(PhobiaType.Claustrophobia))
+                        {
+                            InflictEffectiveTrauma(PhobiaType.Claustrophobia, "Acecho cercano de criatura hostil");
+                        }
                         break;
                     }
                 }
@@ -551,6 +705,12 @@ public class AnxietyManager : MonoBehaviour
     {
         Debug.Log("¡ANSIEDAD CRÍTICA! Iniciando evento de pánico por fobias...");
         
+        // Al sufrir un evento de pánico crítico, el colapso mental genera un Trauma Efectivo
+        if (!HasTrauma(PhobiaType.Agoraphobia))
+        {
+            InflictEffectiveTrauma(PhobiaType.Agoraphobia, "Crisis de pánico agorafóbico");
+        }
+
         // Geometría no euclidiana / Alucinación
         // Cambiamos aleatoriamente un cuarto que el jugador ya visitó (no en el que está)
         if (cachedRooms == null || cachedRooms.Length == 0) cachedRooms = FindObjectsOfType<RoomData>();

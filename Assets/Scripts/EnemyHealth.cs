@@ -61,10 +61,42 @@ public class EnemyHealth : MonoBehaviour
         ResetHealth();
     }
 
+    void OnDisable()
+    {
+        if (flashCoroutine != null)
+        {
+            StopCoroutine(flashCoroutine);
+            flashCoroutine = null;
+        }
+        RestaurarColoresOriginales();
+    }
+
+    void OnDestroy()
+    {
+        for (int i = 0; i < dynamicMaterials.Count; i++)
+        {
+            if (dynamicMaterials[i] != null) Destroy(dynamicMaterials[i]);
+        }
+        dynamicMaterials.Clear();
+    }
+
+    void RestaurarColoresOriginales()
+    {
+        for (int i = 0; i < dynamicMaterials.Count; i++)
+        {
+            Material mat = dynamicMaterials[i];
+            if (mat == null) continue;
+            Color orig = (i < originalColors.Count) ? originalColors[i] : Color.white;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", orig);
+            if (mat.HasProperty("_Color")) mat.color = orig;
+        }
+    }
+
     public void ResetHealth()
     {
         currentHealth = maxHealth;
         isDead = false;
+        RestaurarColoresOriginales();
         ActualizarBarraDeVida();
     }
 
@@ -153,11 +185,16 @@ public class EnemyHealth : MonoBehaviour
         EnemyAIController ai = GetComponent<EnemyAIController>();
         if (ai != null)
         {
-            ai.Defeat();
+            ai.Defeat(true, false);
             return;
         }
 
-        SendMessage("Defeat", SendMessageOptions.DontRequireReceiver);
+        ManiquiLuminoso maniqui = GetComponent<ManiquiLuminoso>();
+        if (maniqui != null)
+        {
+            maniqui.Defeat(false);
+            return;
+        }
 
         if (EntityManager.Instance != null)
         {
@@ -299,16 +336,18 @@ public class EnemyHealth : MonoBehaviour
         canvas.sortingOrder = 40;
 
         RectTransform rt = popupObj.GetComponent<RectTransform>();
-        rt.sizeDelta = new Vector2(1f, 0.5f);
-        rt.localScale = Vector3.one * 0.02f;
+        rt.sizeDelta = new Vector2(140f, 60f);
+        rt.localScale = Vector3.one * 0.01f;
 
         Text txt = popupObj.AddComponent<Text>();
         txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
         txt.text = $"-{Mathf.CeilToInt(amount)}";
-        txt.fontSize = 28;
+        txt.fontSize = 32;
         txt.fontStyle = FontStyle.Bold;
         txt.color = new Color(1f, 0.35f, 0.1f, 1f); // Naranja rojizo brillante
         txt.alignment = TextAnchor.MiddleCenter;
+        txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+        txt.verticalOverflow = VerticalWrapMode.Overflow;
 
         popupObj.AddComponent<DamagePopupAnimator>();
     }

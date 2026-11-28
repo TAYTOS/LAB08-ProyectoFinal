@@ -19,7 +19,8 @@ public class EntityManager : MonoBehaviour
 
     public static bool TryFindNavigablePoint(Vector3 desired, RoomData room, out Vector3 point)
     {
-        desired.y = 0f;
+        float targetY = room != null ? room.FloorCenter.y : desired.y;
+        desired.y = targetY;
         if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 3f, NavMesh.AllAreas)
             && (room == null || room.ContainsMovementPoint(hit.position, 0.55f)))
         {
@@ -32,7 +33,7 @@ public class EntityManager : MonoBehaviour
             for (int i = 0; i < 24; i++)
             {
                 Vector3 candidate = i == 0 ? room.FloorCenter : new Vector3(
-                    Random.Range(bounds.min.x + 0.7f, bounds.max.x - 0.7f), 0f,
+                    Random.Range(bounds.min.x + 0.7f, bounds.max.x - 0.7f), targetY,
                     Random.Range(bounds.min.z + 0.7f, bounds.max.z - 0.7f));
                 if (NavMesh.SamplePosition(candidate, out hit, 1.5f, NavMesh.AllAreas)
                     && room.ContainsMovementPoint(hit.position, 0.55f))

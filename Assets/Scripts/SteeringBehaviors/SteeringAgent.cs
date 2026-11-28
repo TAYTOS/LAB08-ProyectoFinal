@@ -78,13 +78,16 @@ public class SteeringAgent : MonoBehaviour
             navigation.velocity = Vector3.zero;
         }
     }
+    private static readonly RaycastHit[] segmentHitsBuffer = new RaycastHit[32];
+    private NavMeshPath scratchPath;
+
     public bool IsInsideRoom(Vector3 point, float padding = 0f)
     {
-        return !ConfinedToRoom || HomeRoom.ContainsMovementPoint(point, padding);
+        return !ConfinedToRoom || HomeRoom == null || HomeRoom.ContainsMovementPoint(point, padding);
     }
     public Vector3 ClampToRoom(Vector3 point, float padding)
     {
-        if (!ConfinedToRoom) return point;
+        if (!ConfinedToRoom || HomeRoom == null) return point;
         Bounds bounds = HomeRoom.MovementBounds;
         float insetX = Mathf.Min(padding, bounds.extents.x * 0.8f);
         float insetZ = Mathf.Min(padding, bounds.extents.z * 0.8f);
@@ -123,9 +126,9 @@ public class SteeringAgent : MonoBehaviour
             point = transform.position;
             return false;
         }
-        NavMeshPath candidate = new NavMeshPath();
-        return NavMesh.CalculatePath(navigation.nextPosition, point, navigation.areaMask, candidate)
-            && candidate.status == NavMeshPathStatus.PathComplete && PathStaysInRoom(candidate.corners);
+        if (scratchPath == null) scratchPath = new NavMeshPath();
+        return NavMesh.CalculatePath(navigation.nextPosition, point, navigation.areaMask, scratchPath)
+            && scratchPath.status == NavMeshPathStatus.PathComplete && PathStaysInRoom(scratchPath.corners);
     }
     bool PathStaysInRoom(Vector3[] pathCorners)
     {
@@ -182,13 +185,20 @@ public class SteeringAgent : MonoBehaviour
     {
         Vector3 delta = to - from;
         delta.y = 0f;
-        if (delta.sqrMagnitude < 0.0001f) return true;
-        float height = Mathf.Max(Radius + 0.2f, navigation.height * 0.5f);
-        RaycastHit[] hits = Physics.SphereCastAll(from + Vector3.up * height,
-            Mathf.Max(0.12f, Radius * 0.85f), delta.normalized, delta.magnitude,
+        float distSqr = delta.sqrMagnitude;
+        if (distSqr < 0.0001f) return true;
+        EnsureNavigation();
+        float dist = Mathf.Sqrt(distSqr);
+        float height = Mathf.Max(Radius + 0.2f, navigation != null ? navigation.height * 0.5f : 0.9f);
+        int count = Physics.SphereCastNonAlloc(from + Vector3.up * height,
+            Mathf.Max(0.12f, Radius * 0.85f), delta / dist, segmentHitsBuffer, dist,
             collisionMask, QueryTriggerInteraction.Ignore);
-        foreach (RaycastHit hit in hits)
-            if (!hit.transform.IsChildOf(transform) && hit.transform != transform && hit.normal.y < 0.7f) return false;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = segmentHitsBuffer[i];
+            if (hit.transform != null && !hit.transform.IsChildOf(transform) && hit.transform != transform && hit.normal.y < 0.7f)
+                return false;
+        }
         return true;
     }
     void LateUpdate()

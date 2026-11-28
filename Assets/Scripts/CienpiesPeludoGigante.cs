@@ -225,6 +225,8 @@ public class CienpiesPeludoGigante : MonoBehaviour
             return;
         }
 
+        if (agent == null || !agent.isOnNavMesh) return;
+
         if (!agent.pathPending && agent.remainingDistance <= agent.stoppingDistance + 0.5f)
         {
             waypointActual = (waypointActual + 1) % rutaPasillos.Count;
@@ -419,6 +421,15 @@ public class CienpiesPeludoGigante : MonoBehaviour
                 posicionesAnteriores[i + 1] = segmentos[i].position;
             }
         }
+    }
+
+    void OnDestroy()
+    {
+        for (int i = 0; i < segmentos.Count; i++)
+        {
+            if (segmentos[i] != null) Destroy(segmentos[i].gameObject);
+        }
+        segmentos.Clear();
     }
 
     void OnDrawGizmosSelected()

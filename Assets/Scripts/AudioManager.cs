@@ -73,14 +73,34 @@ public class AudioManager : MonoBehaviour
         latidosSource.playOnAwake = false;
         latidosSource.volume = 0f;
         latidosSource.pitch = pitchMinLatidos;
+
+        if (PlayerPrefs.HasKey(GameSettings.VolumeKey))
+        {
+            AudioListener.volume = Mathf.Clamp01(PlayerPrefs.GetFloat(GameSettings.VolumeKey, 1f));
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (Instancia == this) Instancia = null;
     }
 
     void Update()
     {
-        // Si no se encontró AnxietyManager durante el Start, reintentar encontrarlo
+        if (Time.timeScale <= 0f)
+        {
+            if (latidosSource != null && latidosSource.isPlaying) latidosSource.Pause();
+            return;
+        }
+        else if (latidosSource != null && latidosSource.time > 0f && !latidosSource.isPlaying && anxietyManager != null && anxietyManager.currentAnxiety >= umbralLatidos)
+        {
+            latidosSource.UnPause();
+        }
+
+        // Si no se encontró AnxietyManager durante el Start, usar singleton sin buscar en escena
         if (anxietyManager == null)
         {
-            anxietyManager = FindObjectOfType<AnxietyManager>();
+            anxietyManager = AnxietyManager.Instance;
             if (anxietyManager == null) return;
         }
 

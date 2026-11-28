@@ -41,6 +41,7 @@ public class RoomData : MonoBehaviour
     public List<RoomData> adjacentRooms = new List<RoomData>();
 
     [SerializeField] private Bounds movementBounds;
+    [SerializeField] private Bounds visualBounds;
     private Renderer[] roomRenderers;
     private Light[] roomLights;
     private bool? geometryVisible;
@@ -67,6 +68,25 @@ public class RoomData : MonoBehaviour
             if (light != null) light.enabled = visible;
         }
     }
+
+    private bool? cachedLightsVisible;
+
+    public void SetLightsVisible(bool visible)
+    {
+        if (cachedLightsVisible.HasValue && cachedLightsVisible.Value == visible) return;
+        cachedLightsVisible = visible;
+
+        if (roomLights == null && geometryContainer != null)
+            roomLights = geometryContainer.GetComponentsInChildren<Light>(true);
+
+        if (roomLights != null)
+        {
+            for (int i = 0; i < roomLights.Length; i++)
+            {
+                if (roomLights[i] != null) roomLights[i].enabled = visible;
+            }
+        }
+    }
     public Bounds MovementBounds
     {
         get
@@ -77,17 +97,34 @@ public class RoomData : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Límites visuales completos de la habitación para Frustum Culling.
+    /// Abarcan toda la superficie geométrica (incluyendo paredes, fosas y techos altos) con margen de seguridad.
+    /// </summary>
+    public Bounds VisualBounds
+    {
+        get
+        {
+            if (visualBounds.size.x > 0f) return visualBounds;
+            Bounds mb = MovementBounds;
+            return new Bounds(mb.center, new Vector3(mb.size.x + 8f, Mathf.Max(mb.size.y, 8f) + 6f, mb.size.z + 8f));
+        }
+    }
+
     public Vector3 FloorCenter => new Vector3(MovementBounds.center.x, floorElevation, MovementBounds.center.z);
     public Vector3 RoomSize => MovementBounds.size;
 
     public void ConfigureMovementBounds(Bounds bounds) { movementBounds = bounds; }
+    public void ConfigureVisualBounds(Bounds bounds) { visualBounds = bounds; }
 
     public bool ContainsMovementPoint(Vector3 point, float padding = 0f)
     {
         Bounds bounds = MovementBounds;
         float margin = Mathf.Max(0f, padding);
+        float verticalTolerance = 2.4f; // Holgura para saltos, micro-desniveles y descalce de suelo
         return point.x >= bounds.min.x + margin && point.x <= bounds.max.x - margin
-            && point.z >= bounds.min.z + margin && point.z <= bounds.max.z - margin;
+            && point.z >= bounds.min.z + margin && point.z <= bounds.max.z - margin
+            && point.y >= bounds.min.y - verticalTolerance && point.y <= bounds.max.y + verticalTolerance;
     }
 
     void OnTriggerEnter(Collider other)

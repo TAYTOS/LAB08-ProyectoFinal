@@ -537,53 +537,64 @@ public class ManiquiLuminoso : MonoBehaviour
     // =========================================================================
     // CÁLCULO DE LUMINOSIDAD FÍSICA Y POR HABITACIÓN
     // =========================================================================
+    private static Light[] cachedSceneLights;
+    private static RoomData[] cachedSceneRooms;
+    private static float nextSceneLightCacheTime = -1f;
+
+    static void RefreshSceneCachesIfNeeded()
+    {
+        if (Time.time < nextSceneLightCacheTime && cachedSceneLights != null && cachedSceneRooms != null) return;
+        cachedSceneLights = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
+        cachedSceneRooms = Object.FindObjectsByType<RoomData>(FindObjectsSortMode.None);
+        nextSceneLightCacheTime = Time.time + 2f;
+    }
+
     public float EvaluarLuminosidadEnPosicion(Vector3 pos)
     {
+        RefreshSceneCachesIfNeeded();
         float luzTotal = 0f;
 
         // 1. Revisar si la posición cae en alguna RoomData
         RoomData cuarto = ObtenerCuartoEnPosicion(pos);
-        if (cuarto != null)
+        if (cuarto != null && cuarto.archetype != RoomArchetype.Dark && cuarto.illuminationLevel > 0.05f)
         {
-            if (cuarto.archetype == RoomArchetype.Dark)
-            {
-                return 0f; // Oscuridad total obligada
-            }
-
-            if (cuarto.illuminationLevel > 0.05f)
-            {
-                luzTotal += cuarto.illuminationLevel;
-            }
+            luzTotal += cuarto.illuminationLevel;
         }
 
-        // 2. Muestrear fuentes de luz activas en la escena cerca de la posición
-        Light[] luces = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
-        foreach (Light luz in luces)
+        // 2. Muestrear fuentes de luz activas cacheadas (incluye linterna del jugador incluso en cuartos oscuros)
+        if (cachedSceneLights != null)
         {
-            if (luz == null || !luz.enabled || !luz.gameObject.activeInHierarchy || luz.intensity <= 0f) continue;
-            if (luz.type == LightType.Directional)
+            for (int i = 0; i < cachedSceneLights.Length; i++)
             {
-                luzTotal += luz.intensity * 0.5f;
-                continue;
-            }
-
-            float dist = Vector3.Distance(pos, luz.transform.position);
-            if (dist < luz.range)
-            {
-                float factorAtenuacion = 1f - (dist / luz.range);
-
-                if (luz.type == LightType.Spot)
+                Light luz = cachedSceneLights[i];
+                if (luz == null || !luz.enabled || !luz.gameObject.activeInHierarchy || luz.intensity <= 0f) continue;
+                if (luz.type == LightType.Directional)
                 {
-                    Vector3 dirHaciaPunto = (pos - luz.transform.position).normalized;
-                    float angulo = Vector3.Angle(luz.transform.forward, dirHaciaPunto);
-                    if (angulo > luz.spotAngle * 0.5f)
-                    {
-                        continue; // Fuera del cono de luz
-                    }
-                    factorAtenuacion *= Mathf.Clamp01((luz.spotAngle * 0.5f - angulo) / (luz.spotAngle * 0.2f));
+                    luzTotal += luz.intensity * 0.5f;
+                    continue;
                 }
 
-                luzTotal += (luz.intensity * factorAtenuacion * factorAtenuacion) * 0.25f;
+                float range = luz.range;
+                if (range <= 0.001f) continue;
+                Vector3 toPoint = pos - luz.transform.position;
+                float distSqr = toPoint.sqrMagnitude;
+                if (distSqr < range * range)
+                {
+                    float dist = Mathf.Sqrt(distSqr);
+                    float factorAtenuacion = 1f - (dist / range);
+
+                    if (luz.type == LightType.Spot)
+                    {
+                        if (luz.spotAngle <= 0.01f) continue;
+                        Vector3 dirHaciaPunto = dist > 0.0001f ? toPoint / dist : luz.transform.forward;
+                        float angulo = Vector3.Angle(luz.transform.forward, dirHaciaPunto);
+                        float halfAngle = luz.spotAngle * 0.5f;
+                        if (angulo > halfAngle) continue;
+                        factorAtenuacion *= Mathf.Clamp01((halfAngle - angulo) / Mathf.Max(0.01f, luz.spotAngle * 0.2f));
+                    }
+
+                    luzTotal += (luz.intensity * factorAtenuacion * factorAtenuacion) * 0.25f;
+                }
             }
         }
 
@@ -595,10 +606,14 @@ public class ManiquiLuminoso : MonoBehaviour
         if (homeRoom != null && homeRoom.ContainsMovementPoint(pos))
             return homeRoom;
 
-        foreach (RoomData rd in Object.FindObjectsByType<RoomData>(FindObjectsSortMode.None))
+        if (cachedSceneRooms != null)
         {
-            if (rd != null && rd.ContainsMovementPoint(pos))
-                return rd;
+            for (int i = 0; i < cachedSceneRooms.Length; i++)
+            {
+                RoomData rd = cachedSceneRooms[i];
+                if (rd != null && rd.ContainsMovementPoint(pos))
+                    return rd;
+            }
         }
         return null;
     }
@@ -622,9 +637,11 @@ public class ManiquiLuminoso : MonoBehaviour
         }
     }
 
-    public void Defeat()
+    public void Defeat() => Defeat(true);
+
+    public void Defeat(bool countDefeat)
     {
-        if (PlayerPowerState.Instance != null)
+        if (countDefeat && PlayerPowerState.Instance != null)
             PlayerPowerState.Instance.RegisterDefeat();
 
         if (EntityManager.Instance != null)

@@ -48,7 +48,7 @@ public class GameplayStatusHUD : MonoBehaviour
         AddLayout(ControlsPanelRect.gameObject, 13, 7);
         status = AddText("Current state", ControlsPanelRect, 18, FontStyle.Bold);
         Text controls = AddText("Controls", ControlsPanelRect, 15, FontStyle.Normal);
-        controls.text = "E: interactuar / atacar con poder | Q / 1-3: modo de daño pastillas\n" +
+        controls.text = "E: interactuar / atacar con poder | Q / 1-3: modo pastillas | F: linterna | M: mapa\n" +
             "Clic derecho: apuntar | Clic izquierdo / G: lanzar\n" +
             "T: anticipar blanco | Esc: pausa, ayuda y opciones";
         feedback = AddText("Gameplay feedback", ControlsPanelRect, 15, FontStyle.Normal);
@@ -116,45 +116,78 @@ public class GameplayStatusHUD : MonoBehaviour
         rect.anchoredPosition = position; rect.sizeDelta = size;
     }
 
+    private RectTransform cachedCanvasRect;
+    private float lastStackWidth = -1f;
+    private string lastCounterText, lastMissionText, lastStatusText, lastFeedbackText;
+
     void Refresh()
     {
-        if (missions == null) missions = FindFirstObjectByType<MissionManager>();
-        if (stack != null)
+        if (missions == null) missions = MissionManager.Instance;
+        if (stack != null && canvasObject != null)
         {
-            var canvasRect = canvasObject.GetComponent<RectTransform>();
-            stack.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, Mathf.Min(540, Mathf.Max(200, canvasRect.rect.width - 36)));
+            if (cachedCanvasRect == null) cachedCanvasRect = canvasObject.GetComponent<RectTransform>();
+            float targetWidth = Mathf.Min(540f, Mathf.Max(200f, cachedCanvasRect.rect.width - 36f));
+            if (Mathf.Abs(targetWidth - lastStackWidth) > 0.5f)
+            {
+                lastStackWidth = targetWidth;
+                stack.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, targetWidth);
+            }
         }
-        counter.text = missions != null ? "Keynotes: " + missions.collectedKeynotes + " / " + missions.totalKeynotes : "Keynotes: 0 / 0";
+
+        string nextCounter = missions != null ? $"Keynotes: {missions.collectedKeynotes} / {missions.totalKeynotes}" : "Keynotes: 0 / 0";
+        if (nextCounter != lastCounterText)
+        {
+            lastCounterText = nextCounter;
+            counter.text = nextCounter;
+        }
+
         bool showMission = missions != null && missions.isMissionUIActive;
         if (mission.gameObject.activeSelf != showMission) mission.gameObject.SetActive(showMission);
-        if (showMission) { mission.text = missions.currentMissionText; mission.color = missions.currentMissionColor; }
+        if (showMission && lastMissionText != missions.currentMissionText)
+        {
+            lastMissionText = missions.currentMissionText;
+            mission.text = missions.currentMissionText;
+            mission.color = missions.currentMissionColor;
+        }
+
         bool empowered = power != null && power.IsEmpowered;
         string powerModeInfo = power != null ? $"[Poder: {power.currentPowerMode} ({power.CurrentDamage} Daño)]" : "";
+        string nextStatus;
+        Color nextStatusColor;
         if (empowered)
         {
-            status.text = $"PASTILLA ACTIVA: {power.RemainingTime:0} s · Daño: {power.CurrentDamage} HP ({power.currentPowerMode})";
-            status.color = power.CurrentModeColor;
+            nextStatus = $"PASTILLA ACTIVA: {Mathf.CeilToInt(power.RemainingTime)} s · Daño: {power.CurrentDamage} HP ({power.currentPowerMode})";
+            nextStatusColor = power.CurrentModeColor;
         }
         else if (anxiety != null && anxiety.IsCritical)
         {
-            status.text = $"ANSIEDAD CRÍTICA · Busca una pastilla {powerModeInfo}";
-            status.color = new Color(1f, 0.4f, 0.4f);
+            nextStatus = $"ANSIEDAD CRÍTICA · Busca una pastilla {powerModeInfo}";
+            nextStatusColor = new Color(1f, 0.4f, 0.4f);
         }
         else
         {
-            status.text = $"Explora con cuidado · {powerModeInfo}";
-            status.color = Color.white;
+            nextStatus = $"Explora con cuidado · {powerModeInfo}";
+            nextStatusColor = Color.white;
+        }
+        if (nextStatus != lastStatusText)
+        {
+            lastStatusText = nextStatus;
+            status.text = nextStatus;
+            status.color = nextStatusColor;
         }
 
-        feedback.text = "Entidades neutralizadas: " + (power != null ? power.DefeatedEntities : 0);
+        string nextFeedback = "Entidades neutralizadas: " + (power != null ? power.DefeatedEntities : 0);
         if (power != null)
-        {
-            feedback.text += $"\nModo activo: {power.CurrentModeName} (Pulsa Q o 1-3)";
-        }
+            nextFeedback += $"\nModo activo: {power.CurrentModeName} (Q o 1-3)";
         if (thrower != null && thrower.HasImpactComparison)
-            feedback.text += "\nDiferencia del impacto previsto: " + thrower.LastPredictionError.ToString("0.00") + " m";
+            nextFeedback += $"\nDiferencia del impacto previsto: {thrower.LastPredictionError:0.00} m";
         if (thrower != null && thrower.leadTargeting)
-            feedback.text += thrower.LeadSolutionValid ? "\nAnticipación: blanco en movimiento calculado" : "\nAnticipación activa · Apunta a una entidad";
+            nextFeedback += thrower.LeadSolutionValid ? "\nAnticipación: blanco en movimiento calculado" : "\nAnticipación activa · Apunta a una entidad";
+        if (nextFeedback != lastFeedbackText)
+        {
+            lastFeedbackText = nextFeedback;
+            feedback.text = nextFeedback;
+        }
     }
 
     void OnDestroy() { if (canvasObject != null) Destroy(canvasObject); }

@@ -369,19 +369,21 @@ public class EnemyAIController : MonoBehaviour
     public void ReceiveProjectileImpact()
     {
         EnemyHealth health = GetComponent<EnemyHealth>();
-        if (health != null && health.IsDead) { Defeat(); return; }
+        if (health != null && health.IsDead) { Defeat(true, false); return; }
         if (!initialized) return;
         impactEvadeUntil = Time.time + 3f;
         SelectHidePoint();
         SetState(EnemyState.Evade);
         if (hasHideGoal) steering.SetRouteGoal(hideGoal, true);
     }
-    public void Defeat()
+    public void Defeat() => Defeat(false, true);
+
+    public void Defeat(bool force, bool countDefeat)
     {
-        if (!IsVulnerable || defeated) return;
+        if ((!force && !IsVulnerable) || defeated) return;
         defeated = true;
-        steering.ResetMotion();
-        if (PlayerPowerState.Instance != null) PlayerPowerState.Instance.RegisterDefeat();
+        if (steering != null) steering.ResetMotion();
+        if (countDefeat && PlayerPowerState.Instance != null) PlayerPowerState.Instance.RegisterDefeat();
         if (EntityManager.Instance != null) EntityManager.Instance.DespawnEntity(gameObject);
         else gameObject.SetActive(false);
     }

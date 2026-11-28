@@ -230,6 +230,7 @@ public class CienpiesPequeno : MonoBehaviour
 
     void ElegirNuevoDestinoPaseo()
     {
+        if (agent == null || !agent.isOnNavMesh) return;
         for (int i = 0; i < 12; i++)
         {
             Vector3 randomPoint = transform.position + Random.insideUnitSphere * radioPaseo;
@@ -286,5 +287,14 @@ public class CienpiesPequeno : MonoBehaviour
                 patas[i].localRotation = Quaternion.Euler(wave * 20f, 0, (i % 2 == 0 ? 50f : -50f) + wave * 10f);
             }
         }
+    }
+
+    void OnDestroy()
+    {
+        for (int i = 0; i < segmentos.Count; i++)
+        {
+            if (segmentos[i] != null) Destroy(segmentos[i].gameObject);
+        }
+        segmentos.Clear();
     }
 }

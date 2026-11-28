@@ -201,7 +201,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Header("Ciempiés (Entidades Especiales)")]
     public GameObject cienpiesPeludoPrefab;
     public GameObject cienpiesPequenoPrefab;
-    public int cantidadCienpiesPequenos = 8;
+    public int cantidadCienpiesPequenos = 2;
     public bool spawnCienpiesPeludo = true;
     public bool spawnCienpiesPequenos = true;
 
@@ -213,7 +213,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Tooltip("Activa la generación procedural de habitaciones con desniveles, desfiladeros, puentes, plataformas elevadas y rampas.")]
     public bool generarArquitectura3D = true;
     [Tooltip("Probabilidad (0 a 1) de que una habitación elegible tenga arquitectura 3D (reducido para priorizar rampitas sutiles).")]
-    [Range(0f, 1f)] public float probabilidadHabitacion3D = 0.10f;
+    [Range(0f, 1f)] public float probabilidadHabitacion3D = 0.12f;
     [Tooltip("Cantidad mínima garantizada de habitaciones con arquitectura 3D.")]
     public int minimoHabitaciones3D = 0;
 
@@ -221,9 +221,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Tooltip("Prefabs de props (sillas, mesas, monitores, etc.)")]
     public GameObject[] objectPrefabs;
     [Tooltip("Cantidad MÍNIMA TOTAL de objetos que aparecerán en todo el nivel")]
-    public int minTotalObjects = 15;
+    public int minTotalObjects = 3;
     [Tooltip("Cantidad MÁXIMA TOTAL de objetos que aparecerán en todo el nivel")]
-    public int maxTotalObjects = 40;
+    public int maxTotalObjects = 8;
     [Tooltip("Escala mínima aleatoria de los objetos generados")]
     public float minObjectScale = 0.5f;
     [Tooltip("Escala máxima aleatoria de los objetos generados")]
@@ -291,6 +291,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
         public float anchoRampa;
     }
     public List<ConexionVertical> conexionesVerticales = new List<ConexionVertical>();
+    public List<InfoHabitacion3D> plan3D = new List<InfoHabitacion3D>();
+    public List<RoomData> allRoomData = new List<RoomData>();
 
     public class RampitaInfo
     {
@@ -316,6 +318,19 @@ public class ProceduralLevelGenerator : MonoBehaviour
         });
     }
 
+    public bool TryGetStartRoomGridCenter(out int gx, out int gz)
+    {
+        if (startRoom != null)
+        {
+            gx = Mathf.Clamp(Mathf.RoundToInt(startRoom.roomRect.center.x), 0, mapWidth - 1);
+            gz = Mathf.Clamp(Mathf.RoundToInt(startRoom.roomRect.center.y), 0, mapDepth - 1);
+            return true;
+        }
+        gx = 0;
+        gz = 0;
+        return false;
+    }
+
     public static ProceduralLevelGenerator Instance;
     
     [Header("Progresión del Juego")]
@@ -323,8 +338,12 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     void Awake()
     {
-        if (Instance == null) Instance = this;
-        else Destroy(this);
+        Instance = this;
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
     }
 
     /// <summary>
@@ -433,36 +452,49 @@ public class ProceduralLevelGenerator : MonoBehaviour
             totalEnemiesInLevel = progressionSettings.baseEnemies + (levelScale * progressionSettings.enemiesIncreasePerLevel);
         }
 
-        // Asegurar que el Maniquí Luminoso esté disponible en la lista de entidades
-        GameObject maniquiPrefab = Resources.Load<GameObject>("ManiquiLuminoso");
-        if (maniquiPrefab != null)
+        // Registrar entidades del nivel en el pool global (Maniquí y Ciempiés como entidades vivas del juego)
+        RegistrarPrefabEnEntidades(maniquiLuminosoPrefab, "ManiquiLuminoso");
+        if (spawnCienpiesPeludo)
         {
-            bool found = false;
-            if (enemyPrefabs != null)
+            RegistrarPrefabEnEntidades(cienpiesPeludoPrefab, "CienpiesPeludoGigante");
+        }
+        if (spawnCienpiesPequenos)
+        {
+            RegistrarPrefabEnEntidades(cienpiesPequenoPrefab, "CienpiesPequeno");
+        }
+    }
+
+    void RegistrarPrefabEnEntidades(GameObject prefabAsignado, string recursoNombre)
+    {
+        GameObject prefab = prefabAsignado ?? Resources.Load<GameObject>(recursoNombre);
+        if (prefab == null) return;
+
+        bool found = false;
+        if (enemyPrefabs != null)
+        {
+            foreach (var p in enemyPrefabs)
             {
-                foreach (var p in enemyPrefabs)
+                if (p != null && (p == prefab || p.name == prefab.name || p.name == recursoNombre))
                 {
-                    if (p != null && (p == maniquiPrefab || p.name == "ManiquiLuminoso"))
-                    {
-                        found = true;
-                        break;
-                    }
+                    found = true;
+                    break;
                 }
             }
-            if (!found)
-            {
-                List<GameObject> list = enemyPrefabs != null ? new List<GameObject>(enemyPrefabs) : new List<GameObject>();
-                list.Add(maniquiPrefab);
-                enemyPrefabs = list.ToArray();
-            }
+        }
+        if (!found)
+        {
+            List<GameObject> list = enemyPrefabs != null ? new List<GameObject>(enemyPrefabs) : new List<GameObject>();
+            list.Add(prefab);
+            enemyPrefabs = list.ToArray();
         }
     }
 
     void ConfigurarEntornoOscuro()
     {
-        // 1. Apagar la iluminación ambiental
+        // 1. Iluminación ambiental cálida tenue estilo Backrooms (evita oscuridad de barro negro absoluto)
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = Color.black;
+        Color ambientMurk = new Color(0.16f, 0.15f, 0.11f);
+        RenderSettings.ambientLight = ambientMurk;
         RenderSettings.skybox = null; // Quitar el material del cielo
 
         // 2. Apagar cualquier Luz Direccional (El Sol de Unity)
@@ -476,18 +508,21 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
         }
 
-        // 3. Forzar que TODAS las cámaras rendericen un fondo negro en vez del cielo y rango amplio de visión
+        // 3. Forzar que TODAS las cámaras rendericen el fondo de la niebla Backrooms
+        Color bgFog = new Color(0.14f, 0.13f, 0.09f);
         Camera[] cameras = FindObjectsOfType<Camera>();
         foreach (Camera cam in cameras)
         {
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = Color.black;
+            cam.backgroundColor = bgFog;
             if (cam.farClipPlane < 180f) cam.farClipPlane = 180f;
         }
         
-        // 4. Asegurar que la niebla esté apagada o sea negra, ya que el color por defecto es azulado
-        RenderSettings.fog = false;
-        RenderSettings.fogColor = Color.black;
+        // 4. Instalar y configurar el sistema de Renderizado Dinámico y Niebla Backrooms
+        DynamicLevelRenderer dynRenderer = GetComponent<DynamicLevelRenderer>();
+        if (dynRenderer == null) dynRenderer = gameObject.AddComponent<DynamicLevelRenderer>();
+        dynRenderer.backroomsFogColor = bgFog;
+        dynRenderer.ApplyAtmosphericFog();
     }
 
     public void GenerateLevel()
@@ -510,9 +545,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
         if (usarRectangulosConsecutivos)
         {
-            // NUEVO PROCEDIMIENTO 3D (Fase 2):
-            // 1. Start Room y End Room se posicionan al inicio (en la capa base, Layer 1 plano)
-            EscogerStartEndRoomsAleatorios();
+            // NUEVO PROCEDIMIENTO 3D:
+            // 1. Start Room se posiciona al inicio (en la capa base, Layer 1 plano) sin cuarto de salida final
+            EscogerStartRoomAleatorio();
 
             // 2. Generación procedural en la misma capa formando rectángulos consecutivos (FinalRooms y Halls)
             GenerarNivelMismaCapaRectangulosConsecutivos();
@@ -580,7 +615,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
         SelectSpecialRooms();
 
         // --- ARQUITECTURA 3D: Planificar Desfiladeros, Puentes, Plataformas y Rampas ---
-        List<InfoHabitacion3D> plan3D = new List<InfoHabitacion3D>();
+        if (plan3D == null) plan3D = new List<InfoHabitacion3D>();
+        else plan3D.Clear();
+
         if (generarArquitectura3D)
         {
             plan3D = Procedural3DArchitecture.PlanificarHabitaciones3D(
@@ -625,13 +662,18 @@ public class ProceduralLevelGenerator : MonoBehaviour
         // SRP Batcher maneja el batching automáticamente permitiendo culling limpio de MeshRenderers
         BuildNavMesh();
         RepositionPlayerToStartRoom();
+
+        // 6.5. Notificar al Gestor de Renderizado Dinámico con el jugador ya ubicado en Start Room
+        if (DynamicLevelRenderer.Instance != null)
+        {
+            DynamicLevelRenderer.Instance.OnLevelGenerated(leafNodes, allRoomData);
+        }
         
         // 7. --- SPAWN GLOBAL DE ENTIDADES AL FINALIZAR EL NIVEL ---
         SpawnGlobalEntities();
         SpawnCalmingPills();
         SpawnManiquiLuminoso();
-        SpawnCienpiesPeludo();
-        SpawnCienpiesPequenos();
+        // Nota: Los ciempiés ahora forman parte del pool global de entidades vivas del nivel (enemyPrefabs / EntityManager)
     }
 
     void SpawnGlobalEnemies()
@@ -654,9 +696,18 @@ public class ProceduralLevelGenerator : MonoBehaviour
             // Evitamos spawnear en la zona de inicio o cuartos seguros
             if (node == startRoom || node.archetype == RoomArchetype.SafeRoom) continue;
 
-            RectInt s = node.space;
-            // Calcular una posición al azar dentro de ese cuarto
-            Vector3 pos = new Vector3((s.x + Random.Range(1, s.width-1)) * cellSize, 1f, (s.y + Random.Range(1, s.height-1)) * cellSize);
+            RectInt s = node.room;
+            // Calcular una posición al azar dentro del interior de la habitación
+            Vector3 pos = new Vector3(
+                (s.x + Random.Range(1, Mathf.Max(2, s.width - 1))) * cellSize,
+                node.floorElevation + 0.5f,
+                (s.y + Random.Range(1, Mathf.Max(2, s.height - 1))) * cellSize
+            );
+
+            if (UnityEngine.AI.NavMesh.SamplePosition(pos, out UnityEngine.AI.NavMeshHit hit, 4f, UnityEngine.AI.NavMesh.AllAreas))
+            {
+                pos = hit.position;
+            }
 
             GameObject prefab = enemyPrefabs[Random.Range(0, enemyPrefabs.Length)];
             
@@ -667,7 +718,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
             else
             {
-                spawnedEntity = null;
+                spawnedEntity = Instantiate(prefab, pos, Quaternion.identity, levelParent.transform);
             }
             if (spawnedEntity != null) spawned++;
         }
@@ -710,7 +761,12 @@ public class ProceduralLevelGenerator : MonoBehaviour
         rebuildPending = true;
         yield return null;
         BuildNavMesh();
-        RepositionPlayerToStartRoom();
+
+        // Notificar al Gestor de Renderizado Dinámico sin teletransportar al jugador
+        if (DynamicLevelRenderer.Instance != null)
+        {
+            DynamicLevelRenderer.Instance.RefreshVisibility();
+        }
         rebuildPending = false;
         foreach (EnemyAIController enemy in FindObjectsByType<EnemyAIController>(FindObjectsSortMode.None))
             enemy.InvalidateNavigation();
@@ -721,7 +777,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         RoomData[] rooms = levelParent.GetComponentsInChildren<RoomData>();
         for (int i = 0; i < rooms.Length; i++)
         {
-            if (i % 4 != 0 && rooms[i].archetype != RoomArchetype.SafeRoom) continue;
+            if (i % 8 != 0 && rooms[i].archetype != RoomArchetype.SafeRoom) continue;
             Vector3 desired = rooms[i].FloorCenter + Vector3.right * 1.5f;
             if (EntityManager.TryFindNavigablePoint(desired, rooms[i], out Vector3 position))
             {
@@ -943,9 +999,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             node.noiseIllumination = Mathf.PerlinNoise(centerX * perlinLayers.illuminationScale + perlinLayers.illuminationOffset, centerZ * perlinLayers.illuminationScale + perlinLayers.illuminationOffset);
             node.noiseClutter = Mathf.PerlinNoise(centerX * perlinLayers.clutterScale + perlinLayers.clutterOffset, centerZ * perlinLayers.clutterScale + perlinLayers.clutterOffset);
 
-            // 2. Aplicar la Dimensión de Espacio (Altura del Techo) usando la Curva
-            float heightMultiplier = perlinLayers.heightCurve.Evaluate(node.noiseSpace);
-            node.roomHeight = Mathf.Clamp(Mathf.Lerp(minWallHeight, maxWallHeight, heightMultiplier), minWallHeight, maxLevelHeight);
+            // 2. Altura de techo estandarizada estilo Backrooms (evita techos escalonados / dentados entre habitaciones contiguas)
+            node.roomHeight = (node.noiseSpace > perlinLayers.batophobicThreshold) ? 5.8f : 3.8f;
 
             // 2.5 Configuración de Capa Vertical 3D (Layer 1 = Plano base)
             if (!usarRectangulosConsecutivos)
@@ -980,8 +1035,17 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 }
                 else if (node.noiseSpace < perlinLayers.claustrophobicThreshold)
                 {
-                    node.archetype = RoomArchetype.Claustrophobic;
-                    node.archetypeIntensity = (perlinLayers.claustrophobicThreshold - node.noiseSpace) / perlinLayers.claustrophobicThreshold;
+                    // Los corredores y pasillos largos jamás deben ser claustrofóbicos para evitar que pilares bloqueen la circulación
+                    if (Mathf.Min(node.room.width, node.room.height) <= 3)
+                    {
+                        node.archetype = RoomArchetype.Normal;
+                        node.archetypeIntensity = 0f;
+                    }
+                    else
+                    {
+                        node.archetype = RoomArchetype.Claustrophobic;
+                        node.archetypeIntensity = (perlinLayers.claustrophobicThreshold - node.noiseSpace) / perlinLayers.claustrophobicThreshold;
+                    }
                 }
                 else if (node.noiseClutter > perlinLayers.clutteredThreshold)
                 {
@@ -1076,12 +1140,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             
             node.room = new RectInt(roomX, roomY, roomWidth, roomDepth);
             
-            // Función de normalización: [minArea, maxArea] -> [minHeight, maxHeight]
-            float minArea = minRoomSize * minRoomSize;
-            float maxArea = (mapWidth / 2f) * (mapDepth / 2f); // heurística de salón gigante
-            float area = roomWidth * roomDepth;
-            float t = Mathf.Clamp01((area - minArea) / (maxArea - minArea));
-            node.roomHeight = Mathf.Lerp(minWallHeight, maxWallHeight, t);
+            node.roomHeight = 3.8f;
 
             for (int x = node.space.x; x < node.space.x + node.space.width; x++)
             {
@@ -1150,8 +1209,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
         int min = Mathf.Min(start, end);
         int max = Mathf.Max(start, end);
         
-        // El grosor del pasillo (2 o 3 para que no sean tan estrechos y el NavMesh funcione bien)
-        int corridorWidth = 2;
+        // El grosor del pasillo (3 celdas = 12m para corredores amplios tipo Backrooms)
+        int corridorWidth = 3;
 
         for (int i = min; i <= max; i++)
         {
@@ -1176,7 +1235,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
     }
 
-    BSPNode GetNodeForCell(int x, int z)
+    public BSPNode GetNodeForCell(int x, int z)
     {
         Vector2Int pos = new Vector2Int(x, z);
         foreach (var node in leafNodes)
@@ -1205,6 +1264,23 @@ public class ProceduralLevelGenerator : MonoBehaviour
             }
         }
         return nearest;
+    }
+
+    bool CeldaCercaDePuerta(int cx, int cz, int radio = 2)
+    {
+        for (int dx = -radio; dx <= radio; dx++)
+        {
+            for (int dz = -radio; dz <= radio; dz++)
+            {
+                int nx = cx + dx;
+                int nz = cz + dz;
+                if (nx >= 0 && nx < mapWidth && nz >= 0 && nz < mapDepth)
+                {
+                    if (grid[nx, nz] == CellType.Door) return true;
+                }
+            }
+        }
+        return false;
     }
 
     void BuildPhysicalLevel()
@@ -1243,16 +1319,33 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
                 bool isWall = (grid[x, z] == CellType.Wall);
                 bool isFloorOrDoor = (grid[x, z] == CellType.Floor || grid[x, z] == CellType.Door);
+                bool esCorredor = (node != null && (node.room.width <= 4 || node.room.height <= 4));
 
-                if (grid[x, z] == CellType.Floor && node != null && node.archetype == RoomArchetype.Claustrophobic)
+                // 1. Pilares en habitaciones claustrofóbicas: espaciado generoso, NUNCA en corredores ni cerca de puertas
+                if (!esCorredor && !CeldaCercaDePuerta(x, z, 2) && grid[x, z] == CellType.Floor && node != null && node.archetype == RoomArchetype.Claustrophobic)
                 {
-                    // Crear patrón de pilares densos basado en archetypeIntensity (ej. grilla cada 2 celdas)
-                    if (x % 2 == 0 && z % 2 == 0)
+                    int rx = x - node.room.x;
+                    int rz = z - node.room.y;
+                    if (rx >= 2 && rx <= node.room.width - 3 && rz >= 2 && rz <= node.room.height - 3)
                     {
-                        if (Random.value < node.archetypeIntensity)
+                        if (rx % 4 == 0 && rz % 4 == 0 && Random.value < 0.35f)
                         {
                             isWall = true;
-                            // Envolver en pared pero dejar que tenga suelo abajo por si acaso (isFloor = true se mantiene)
+                        }
+                    }
+                }
+
+                // 2. Salas enormes y vestíbulos monumentales con cuadrícula de columnas gruesas (Imágenes 1 y 2)
+                // Se garantiza al menos 3 celdas (12m) de margen perimetral y NINGUNA columna a menos de 3 celdas de una puerta
+                if (!esCorredor && !CeldaCercaDePuerta(x, z, 3) && grid[x, z] == CellType.Floor && node != null && node.room.width >= 9 && node.room.height >= 9 && node != startRoom && node != endRoom)
+                {
+                    int rx = x - node.room.x;
+                    int rz = z - node.room.y;
+                    if (rx >= 3 && rx <= node.room.width - 4 && rz >= 3 && rz <= node.room.height - 4)
+                    {
+                        if (rx % 4 == 0 && rz % 4 == 0)
+                        {
+                            isWall = true;
                         }
                     }
                 }
@@ -1315,6 +1408,17 @@ public class ProceduralLevelGenerator : MonoBehaviour
                                     vecinoFloorY = 0f;
                                 }
 
+                                // NUNCA generar faldón si esta celda o la vecina es una puerta (pasaje/conexión)
+                                // ni si hay una rampa de unión entre ellas
+                                if (grid[x, z] == CellType.Door || (fnx >= 0 && fnx < mapWidth && fnz >= 0 && fnz < mapDepth && grid[fnx, fnz] == CellType.Door))
+                                {
+                                    requiereFaldon = false;
+                                }
+                                if (EsCeldaDeConexionVertical(x, z, node, true) || EsCeldaDeConexionVertical(x, z, node, false))
+                                {
+                                    requiereFaldon = false;
+                                }
+
                                 if (requiereFaldon && currentFloorY > vecinoFloorY)
                                 {
                                     float hFaldon = currentFloorY - vecinoFloorY;
@@ -1348,19 +1452,73 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             ceiling.GetComponent<Renderer>().sharedMaterial = sharedCeilingMat;
                             ceiling.isStatic = true;
                             ceiling.layer = 6; // Asignar capa 'Room'
+
+                            // Placa de luz fluorescente empotrada en el techo (Imágenes 1 y 2)
+                            if (x % 3 == 0 && z % 3 == 0)
+                            {
+                                GameObject fixture = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                                Destroy(fixture.GetComponent<Collider>());
+                                fixture.name = $"FluorescentTile_{x}_{z}";
+                                fixture.transform.position = pos + Vector3.up * (currentHeight - 0.02f);
+                                fixture.transform.localScale = new Vector3(cellSize * 0.72f, 0.05f, cellSize * 0.72f);
+                                fixture.transform.SetParent(parentTransform);
+                                fixture.GetComponent<Renderer>().sharedMaterial = sharedFloorMat;
+                                fixture.isStatic = true;
+                                fixture.layer = 6;
+                            }
+                        }
+
+                        // Faldón de Techo (CeilingSkirt): si una celda vecina transitable (Floor o Door) tiene un techo
+                        // más alto que el actual, construir tabique vertical para cerrar el hueco hasta ese techo
+                        // y evitar ver el vacío exterior negro/escalonado entre habitaciones.
+                        float currentCeilingY = currentFloorY + currentHeight;
+                        int[][] cSkirtOffsets = { new int[]{0,1}, new int[]{0,-1}, new int[]{-1,0}, new int[]{1,0} };
+                        for (int cs = 0; cs < 4; cs++)
+                        {
+                            int csnx = x + cSkirtOffsets[cs][0];
+                            int csnz = z + cSkirtOffsets[cs][1];
+                            if (csnx >= 0 && csnx < mapWidth && csnz >= 0 && csnz < mapDepth)
+                            {
+                                if (grid[csnx, csnz] == CellType.Floor || grid[csnx, csnz] == CellType.Door)
+                                {
+                                    BSPNode vecinoNode = GetNodeForCell(csnx, csnz);
+                                    if (vecinoNode != null)
+                                    {
+                                        float vecinoCeilingY = vecinoNode.floorElevation + vecinoNode.roomHeight;
+                                        if (vecinoCeilingY > currentCeilingY + 0.15f)
+                                        {
+                                            float hSkirt = vecinoCeilingY - currentCeilingY;
+                                            Vector3 dirSkirt = new Vector3(cSkirtOffsets[cs][0], 0, cSkirtOffsets[cs][1]);
+                                            Vector3 posSkirt = pos + dirSkirt * (cellSize * 0.5f) + Vector3.up * (currentHeight + hSkirt * 0.5f);
+                                            Vector3 escalaSkirt = cSkirtOffsets[cs][0] != 0
+                                                ? new Vector3(0.4f, hSkirt, cellSize)
+                                                : new Vector3(cellSize, hSkirt, 0.4f);
+
+                                            GameObject cskirt = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                                            cskirt.name = $"CeilingSkirt_{x}_{z}_{cs}";
+                                            cskirt.transform.position = posSkirt;
+                                            cskirt.transform.localScale = escalaSkirt;
+                                            cskirt.transform.SetParent(levelParent.transform);
+                                            cskirt.GetComponent<Renderer>().sharedMaterial = sharedWallMat;
+                                            cskirt.isStatic = true;
+                                            cskirt.layer = 6;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // MARCO Y DINTEL SÓLIDO PARA PUERTAS (especialmente en Halls y conexiones entre habitaciones):
-                    // Construye una viga/pared sólida sobre el vano de paso, cerrando cualquier espacio abierto hasta el techo
-                    // e impidiendo físicamente que el jugador o entidades puedan saltar o pasar por encima del marco del hall.
+                    // MARCO Y DINTEL SÓLIDO PARA PUERTAS:
+                    // Construye viga/pared sólida sobre el vano de paso, cerrando cualquier espacio abierto hasta el techo
+                    // Solo cuando la puerta realmente limita con paredes, y asegurando que la base del dintel
+                    // quede al menos 2.8m por encima del suelo más alto para que NUNCA bloquee el paso del jugador.
                     if (grid[x, z] == CellType.Door)
                     {
-                        float doorClearance = 2.5f; // Altura libre para paso del jugador
-                        float dintelMinY = currentFloorY + doorClearance;
+                        bool bordeaPared = false;
+                        float maxFloorEntorno = currentFloorY;
                         float dintelMaxY = currentFloorY + currentHeight;
 
-                        // Si hay cuartos vecinos (o halls con techos más altos o desniveles de capa), extender hasta el techo más alto
                         int[][] doorOffsets = { new int[]{0,1}, new int[]{0,-1}, new int[]{-1,0}, new int[]{1,0} };
                         for (int d = 0; d < 4; d++)
                         {
@@ -1368,25 +1526,35 @@ public class ProceduralLevelGenerator : MonoBehaviour
                             int dnz = z + doorOffsets[d][1];
                             if (dnx >= 0 && dnx < mapWidth && dnz >= 0 && dnz < mapDepth)
                             {
-                                BSPNode neighborNode = GetNodeForCell(dnx, dnz);
-                                if (neighborNode != null)
+                                if (grid[dnx, dnz] == CellType.Wall) bordeaPared = true;
+                                if (grid[dnx, dnz] == CellType.Floor || grid[dnx, dnz] == CellType.Door)
                                 {
-                                    dintelMaxY = Mathf.Max(dintelMaxY, neighborNode.floorElevation + neighborNode.roomHeight);
+                                    BSPNode neighborNode = GetNodeForCell(dnx, dnz);
+                                    if (neighborNode != null)
+                                    {
+                                        maxFloorEntorno = Mathf.Max(maxFloorEntorno, neighborNode.floorElevation);
+                                        dintelMaxY = Mathf.Max(dintelMaxY, neighborNode.floorElevation + neighborNode.roomHeight);
+                                    }
                                 }
                             }
                         }
 
-                        float dintelTotalHeight = dintelMaxY - dintelMinY;
-                        if (dintelTotalHeight > 0.05f)
+                        if (bordeaPared)
                         {
-                            GameObject lintelObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                            lintelObj.name = $"DoorLintel_{x}_{z}";
-                            lintelObj.transform.position = new Vector3(x * cellSize, dintelMinY + (dintelTotalHeight * 0.5f), z * cellSize);
-                            lintelObj.transform.localScale = new Vector3(cellSize, dintelTotalHeight, cellSize);
-                            lintelObj.transform.SetParent(levelParent.transform);
-                            lintelObj.GetComponent<Renderer>().sharedMaterial = sharedWallMat;
-                            lintelObj.isStatic = true;
-                            lintelObj.layer = 6; // Capa 'Room'
+                            float doorClearance = 2.8f;
+                            float dintelMinY = maxFloorEntorno + doorClearance;
+                            float dintelTotalHeight = dintelMaxY - dintelMinY;
+                            if (dintelTotalHeight > 0.15f)
+                            {
+                                GameObject lintelObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                                lintelObj.name = $"DoorLintel_{x}_{z}";
+                                lintelObj.transform.position = new Vector3(x * cellSize, dintelMinY + (dintelTotalHeight * 0.5f), z * cellSize);
+                                lintelObj.transform.localScale = new Vector3(cellSize, dintelTotalHeight, cellSize);
+                                lintelObj.transform.SetParent(levelParent.transform);
+                                lintelObj.GetComponent<Renderer>().sharedMaterial = sharedWallMat;
+                                lintelObj.isStatic = true;
+                                lintelObj.layer = 6; // Capa 'Room'
+                            }
                         }
                     }
                 }
@@ -1406,7 +1574,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 {
                     if (wallPrefab != null)
                     {
-                        GameObject inst = Instantiate(wallPrefab, pos + Vector3.up * (currentHeight/2f), Quaternion.identity, parentTransform);
+                        GameObject inst = Instantiate(wallPrefab, pos + Vector3.up * (currentHeight/2f), Quaternion.identity, levelParent.transform);
                         inst.isStatic = true;
                         inst.layer = 6; // Asignar capa 'Room'
                     }
@@ -1443,9 +1611,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
                         wallObj.name = $"Wall_{x}_{z}";
                         wallObj.transform.position = wallPos;
                         wallObj.transform.localScale = new Vector3(cellSize, wallTotalHeight, cellSize);
-                        // Si la pared divide habitaciones de diferente elevación/capa, emparentar a levelParent para que nunca desaparezca
-                        bool esMuroDivisorioCapas = (minY < currentFloorY - 0.2f || maxY > currentFloorY + currentHeight + 0.2f);
-                        wallObj.transform.SetParent(esMuroDivisorioCapas ? levelParent.transform : parentTransform);
+                        // Los muros pertenecen a levelParent para que jamás se desvanezcan al hacer culling de habitaciones distantes
+                        wallObj.transform.SetParent(levelParent.transform);
                         wallObj.GetComponent<Renderer>().sharedMaterial = sharedWallMat;
                         wallObj.isStatic = true;
                         wallObj.layer = 6; // Capa 'Room'
@@ -1525,6 +1692,13 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 if (cc != null) cc.enabled = true;
             }
         }
+
+        // Actualizar el gestor de renderizado dinámico con la nueva posición del jugador
+        if (DynamicLevelRenderer.Instance != null)
+        {
+            DynamicLevelRenderer.Instance.LocatePlayerAndCamera();
+            DynamicLevelRenderer.Instance.RefreshVisibility();
+        }
     }
 
     /// <summary>
@@ -1536,9 +1710,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
     {
         int margen = 3;
 
-        // 1. Elegir Start Room (Final Room fijo de spawn para el jugador)
-        int startW = Random.Range(tamanoMinimoRectangulo, Mathf.Min(tamanoMaximoRectangulo, 6) + 1);
-        int startD = Random.Range(tamanoMinimoRectangulo, Mathf.Min(tamanoMaximoRectangulo, 6) + 1);
+        // 1. Elegir Start Room (Lobby amplio y abierto para spawn)
+        int startW = Random.Range(6, 9);
+        int startD = Random.Range(6, 9);
         int maxStartX = Mathf.Max(margen + 1, mapWidth - startW - margen);
         int maxStartZ = Mathf.Max(margen + 1, mapDepth - startD - margen);
 
@@ -1551,7 +1725,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             room = new RectInt(startX, startZ, startW, startD),
             layerIndex = 0,
             floorElevation = 0f,
-            roomHeight = Mathf.Clamp(minWallHeight + 1.5f, 3.5f, maxLevelHeight),
+            roomHeight = 3.8f,
             archetype = RoomArchetype.SafeRoom,
             structureType = RoomStructureType.FinalRoom
         };
@@ -1613,7 +1787,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             room = new RectInt(bestEndX, bestEndZ, endW, endD),
             layerIndex = 0,
             floorElevation = 0f,
-            roomHeight = Mathf.Clamp(minWallHeight + 1.5f, 3.5f, maxLevelHeight),
+            roomHeight = 3.8f,
             archetype = RoomArchetype.SafeRoom,
             structureType = RoomStructureType.FinalRoom
         };
@@ -1826,8 +2000,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
     }
 
     /// <summary>
-    /// NUEVO PROCEDIMIENTO 3D (Fase 2): Genera el nivel como un árbol jerárquico (Tree Expansion).
-    /// El tronco principal conecta Start Room hacia End Room, y a partir de este se expanden ramas secundarias
+    /// Genera el nivel como un árbol jerárquico (Tree Expansion) a partir de la Start Room sin requerir un cuarto de meta final.
+    /// El tronco principal se expande orgánicamente a través del mapa, y a partir de este se expanden ramas secundarias
     /// y sub-ramas con capas de 1..N Layers, micro-desniveles con rampitas y grosores aleatorios por partición.
     /// </summary>
     void GenerarNivelMismaCapaRectangulosConsecutivos()
@@ -1840,30 +2014,22 @@ public class ProceduralLevelGenerator : MonoBehaviour
         List<BSPNode> cadenaPrincipal = new List<BSPNode> { startRoom };
         BSPNode habitacionActual = startRoom;
 
-        int maxPasos = 25;
+        // Longitud del tronco principal que recorre el mapa
+        int maxPasos = Mathf.Clamp((mapWidth + mapDepth) / 4, 18, 45);
         int pasos = 0;
 
-        Vector2 objetivoEnd = new Vector2(endRoom.room.center.x, endRoom.room.center.y);
+        // Dirección preferida de exploración hacia el centro o cuadrante opuesto
+        Vector2 centro = new Vector2(mapWidth * 0.5f, mapDepth * 0.5f);
+        Vector2 posActualV2 = new Vector2(startRoom.room.center.x, startRoom.room.center.y);
+        Vector2 dirExploracion = (centro - posActualV2).normalized;
+        if (dirExploracion.sqrMagnitude < 0.05f) dirExploracion = Random.insideUnitCircle.normalized;
 
         while (pasos < maxPasos)
         {
             pasos++;
-            Vector2 posActual = new Vector2(habitacionActual.room.center.x, habitacionActual.room.center.y);
-            float distEnd = Vector2.Distance(posActual, objetivoEnd);
-
-            // Si estamos lo suficientemente cerca de End Room, nos conectamos a él directamente
-            if (distEnd <= Mathf.Max(habitacionActual.room.width, habitacionActual.room.height) + 5f)
-            {
-                ConectarHabitacionesGarantizado(habitacionActual, endRoom);
-                habitacionActual.treeChildren.Add(endRoom);
-                endRoom.treeDepth = habitacionActual.treeDepth + 1;
-                endRoom.branchDepth = 0;
-                endRoom.isTrunk = true;
-                break;
-            }
-
-            Vector2 dirHaciaEnd = (objetivoEnd - posActual).normalized;
-            List<Vector2Int> direcciones = ObtenerDireccionesCandidatas(dirHaciaEnd);
+            // Curvatura orgánica en el avance del tronco
+            Vector2 dirSiguiente = (dirExploracion + Random.insideUnitCircle * 0.5f).normalized;
+            List<Vector2Int> direcciones = ObtenerDireccionesCandidatas(dirSiguiente);
 
             bool colocado = false;
             foreach (Vector2Int dir in direcciones)
@@ -1881,25 +2047,10 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
             if (!colocado)
             {
-                // Si no hubo dirección libre contigua, trazar un enlace navegable hacia End Room
-                ConectarHabitacionesGarantizado(habitacionActual, endRoom);
-                habitacionActual.treeChildren.Add(endRoom);
-                endRoom.treeDepth = habitacionActual.treeDepth + 1;
-                endRoom.branchDepth = 0;
-                endRoom.isTrunk = true;
-                break;
+                // Si la dirección elegida está bloqueada, probar otra dirección
+                dirExploracion = Random.insideUnitCircle.normalized;
+                if (cadenaPrincipal.Count >= 10 && pasos > 15) break;
             }
-        }
-
-        // Conectar siempre el último cuarto del tronco con End Room para garantizar continuidad del recorrido
-        if (cadenaPrincipal.Count > 0 && !cadenaPrincipal[cadenaPrincipal.Count - 1].treeChildren.Contains(endRoom))
-        {
-            BSPNode ultimoTronco = cadenaPrincipal[cadenaPrincipal.Count - 1];
-            ConectarHabitacionesGarantizado(ultimoTronco, endRoom);
-            ultimoTronco.treeChildren.Add(endRoom);
-            endRoom.treeDepth = ultimoTronco.treeDepth + 1;
-            endRoom.branchDepth = 0;
-            endRoom.isTrunk = true;
         }
 
         // EXPANDIR EL NIVEL COMO UN ÁRBOL (Tree Branching: ramas secundarias, sub-ramas y atajos)
@@ -1920,6 +2071,36 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
         int w = Random.Range(tamanoMinimoRectangulo, tamanoMaximoRectangulo + 1);
         int h = Random.Range(tamanoMinimoRectangulo, tamanoMaximoRectangulo + 1);
+
+        // VARIEDAD ESPACIAL BACKROOMS: Salas Enormes, Largos Corredores y Habitaciones Estándar
+        float tipoVariedad = Random.value;
+        if (tipoVariedad < chanceCorridor)
+        {
+            // Corredor largo y espacioso tipo Backrooms (ancho 3 a 4 celdas = 12m a 16m, largo 10 a 22 celdas)
+            if (dir.x != 0)
+            {
+                w = Random.Range(10, Mathf.Min(22, mapWidth - margen * 2));
+                h = Random.Range(3, 5);
+            }
+            else
+            {
+                w = Random.Range(3, 5);
+                h = Random.Range(10, Mathf.Min(22, mapDepth - margen * 2));
+            }
+        }
+        else if (tipoVariedad < chanceCorridor + 0.35f)
+        {
+            // Vestíbulo / Sala Enorme con columnas (Imágenes 1 y 2): 10x10 a 16x16 celdas
+            int dimGrand = Random.Range(10, Mathf.Min(tamanoMaximoRectangulo + 4, 18));
+            w = Mathf.Min(dimGrand, mapWidth - margen * 2);
+            h = Mathf.Min(Random.Range(Mathf.Max(8, dimGrand - 3), dimGrand + 2), mapDepth - margen * 2);
+        }
+        else
+        {
+            // Habitación estándar (5x5 a 9x9)
+            w = Random.Range(tamanoMinimoRectangulo, Mathf.Min(tamanoMaximoRectangulo, 9) + 1);
+            h = Random.Range(tamanoMinimoRectangulo, Mathf.Min(tamanoMaximoRectangulo, 9) + 1);
+        }
 
         // Grosor aleatorio de pared por partición (entre cuartos)
         int grosorParedParticion = Random.Range(grosorParedMinimo, grosorParedMaximo + 1);
@@ -1977,7 +2158,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
         nuevoZ = Mathf.Clamp(nuevoZ, margen, mapDepth - h - margen);
 
         RectInt rectCandidato = new RectInt(nuevoX, nuevoZ, w, h);
-        if (rectCandidato.width < tamanoMinimoRectangulo || rectCandidato.height < tamanoMinimoRectangulo) return null;
+        if (Mathf.Min(rectCandidato.width, rectCandidato.height) < 3) return null;
+        if (Mathf.Max(rectCandidato.width, rectCandidato.height) < tamanoMinimoRectangulo) return null;
         if (HaySolapamientoDestructivo(rectCandidato)) return null;
 
         // 1..N Layers dependiendo del layer actual de raíz (clamp estricto a [0, maxLayers - 1])
@@ -2000,7 +2182,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             room = rectCandidato,
             layerIndex = nuevoLayer,
             floorElevation = elevacionY,
-            roomHeight = Mathf.Clamp(minWallHeight + (esHall ? 2.5f : 1.0f), 3.5f, maxLevelHeight - elevacionY),
+            roomHeight = 3.8f,
             archetype = RoomArchetype.Normal,
             structureType = tipo,
             treeDepth = padre.treeDepth + 1,
@@ -2008,7 +2190,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             isTrunk = esTrunk
         };
 
-        if (tipo == RoomStructureType.Hall)
+        // Preservar la gran mayoría de halls y salas monumentales abiertas (Imágenes 1 y 2)
+        if (tipo == RoomStructureType.Hall && Random.value < 0.25f && w < 10 && h < 10)
         {
             SubdividirHall(nuevoNodo);
         }
@@ -2032,6 +2215,15 @@ public class ProceduralLevelGenerator : MonoBehaviour
     void SubdividirHall(BSPNode hallNode)
     {
         RectInt r = hallNode.room;
+
+        // Si es una sala grande o vestíbulo (>= 8x8), mantenerla íntegra como vestíbulo monumental con pilares (Imágenes 1 y 2)
+        if (r.width >= 8 && r.height >= 8 && Random.value < 0.70f)
+        {
+            hallNode.structureType = RoomStructureType.FinalRoom;
+            MarcarHabitacionEnGrilla(r);
+            return;
+        }
+
         bool splitHorizontal = r.height >= r.width;
 
         // Grosor aleatorio de pared por partición (tabique interior)
@@ -2212,10 +2404,10 @@ public class ProceduralLevelGenerator : MonoBehaviour
             int overlapMaxZ = Mathf.Min(rA.yMax, rB.yMax);
             int overlapLen = overlapMaxZ - overlapMinZ;
 
-            if (overlapLen >= 2)
+            if (overlapLen >= 1)
             {
                 // Puerta generosa y ancha (2 a 3 celdas = 8m a 12m)
-                int doorWidth = Mathf.Clamp(overlapLen >= 5 ? 3 : 2, 2, overlapLen);
+                int doorWidth = Mathf.Clamp(overlapLen >= 5 ? 3 : (overlapLen >= 2 ? 2 : 1), 1, overlapLen);
                 int doorStart = overlapMinZ + (overlapLen - doorWidth) / 2;
                 // Si hay holgura suficiente, alejar la puerta de las esquinas exteriores
                 if (overlapLen >= doorWidth + 2)
@@ -2265,10 +2457,10 @@ public class ProceduralLevelGenerator : MonoBehaviour
             int overlapMaxX = Mathf.Min(rA.xMax, rB.xMax);
             int overlapLen = overlapMaxX - overlapMinX;
 
-            if (overlapLen >= 2)
+            if (overlapLen >= 1)
             {
                 // Puerta generosa y ancha (2 a 3 celdas = 8m a 12m)
-                int doorWidth = Mathf.Clamp(overlapLen >= 5 ? 3 : 2, 2, overlapLen);
+                int doorWidth = Mathf.Clamp(overlapLen >= 5 ? 3 : (overlapLen >= 2 ? 2 : 1), 1, overlapLen);
                 int doorStart = overlapMinX + (overlapLen - doorWidth) / 2;
                 // Si hay holgura suficiente, alejar la puerta de las esquinas exteriores
                 if (overlapLen >= doorWidth + 2)
@@ -2408,8 +2600,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             if (n != endRoom) colaExpansion.Enqueue(n);
         }
 
-        // Capacidad dinámica de cuartos basada en el tamaño del mapa
-        int maxHabitacionesArbol = Mathf.Clamp((mapWidth * mapDepth) / 45, 18, 36);
+        // Capacidad dinámica de cuartos basada en el tamaño del mapa (ampliada para poblar mapas grandes)
+        int maxHabitacionesArbol = Mathf.Clamp((mapWidth * mapDepth) / 30, 25, 75);
 
         while (colaExpansion.Count > 0 && leafNodes.Count < maxHabitacionesArbol)
         {
@@ -2556,12 +2748,12 @@ public class ProceduralLevelGenerator : MonoBehaviour
     }
 
     /// <summary>
-    /// Procedimiento tradicional de respaldo para Start Room.
+    /// Procedimiento para Start Room: vestíbulo amplio de inicio y punto de retorno para escapar.
     /// </summary>
     void EscogerStartRoomAleatorio()
     {
-        int startW = Mathf.Clamp(minRoomSize + 1, 4, 6);
-        int startD = Mathf.Clamp(minRoomSize + 1, 4, 6);
+        int startW = Random.Range(6, 9);
+        int startD = Random.Range(6, 9);
         int margen = 3;
         int maxStartX = Mathf.Max(margen + 1, mapWidth - startW - margen);
         int maxStartZ = Mathf.Max(margen + 1, mapDepth - startD - margen);
@@ -2575,24 +2767,26 @@ public class ProceduralLevelGenerator : MonoBehaviour
             room = new RectInt(startX, startZ, startW, startD),
             layerIndex = 0,
             floorElevation = 0f,
-            roomHeight = Mathf.Clamp(minWallHeight + 1.5f, 3.5f, maxLevelHeight),
+            roomHeight = 3.8f,
             archetype = RoomArchetype.SafeRoom,
             structureType = RoomStructureType.FinalRoom
         };
 
+        endRoom = null;
+        if (!leafNodes.Contains(startRoom)) leafNodes.Add(startRoom);
         MarcarHabitacionEnGrilla(startRoom.room);
         RepositionPlayerToStartRoom();
     }
 
     void SelectSpecialRooms()
     {
-        if (leafNodes.Count < 2) return;
+        if (leafNodes.Count < 1) return;
 
-        // Si startRoom y endRoom ya fueron pre-fijados al inicio, preservarlos directamente
-        if (startRoom != null && endRoom != null)
+        // Start Room es la única zona segura del nivel (origen y punto de retorno para escape)
+        if (startRoom != null)
         {
             startRoom.archetype = RoomArchetype.SafeRoom;
-            endRoom.archetype = RoomArchetype.SafeRoom;
+            endRoom = null;
             return;
         }
 
@@ -2600,48 +2794,13 @@ public class ProceduralLevelGenerator : MonoBehaviour
         List<BSPNode> others = new List<BSPNode>();
         foreach (var node in leafNodes)
         {
-            if (node == startRoom) continue;
             if (GetEntranceCount(node) == 1) deadEnds.Add(node);
             else others.Add(node);
         }
 
-        // Shuffle both
-        for (int i = 0; i < deadEnds.Count; i++) {
-            BSPNode temp = deadEnds[i]; int rIdx = Random.Range(i, deadEnds.Count); deadEnds[i] = deadEnds[rIdx]; deadEnds[rIdx] = temp;
-        }
-        for (int i = 0; i < others.Count; i++) {
-            BSPNode temp = others[i]; int rIdx = Random.Range(i, others.Count); others[i] = others[rIdx]; others[rIdx] = temp;
-        }
-
-        if (startRoom == null)
-        {
-            if (deadEnds.Count >= 2) {
-                startRoom = deadEnds[0];
-                endRoom = deadEnds[1];
-            } else if (deadEnds.Count == 1) {
-                startRoom = deadEnds[0];
-                endRoom = others[0];
-            } else {
-                startRoom = others[0];
-                endRoom = others.Count > 1 ? others[1] : others[0];
-            }
-        }
-        else
-        {
-            if (endRoom == null)
-            {
-                endRoom = deadEnds.Count > 0 ? deadEnds[0] : (others.Count > 0 ? others[0] : leafNodes[leafNodes.Count - 1]);
-            }
-        }
-        
+        startRoom = deadEnds.Count > 0 ? deadEnds[0] : (others.Count > 0 ? others[0] : leafNodes[0]);
+        endRoom = null;
         startRoom.archetype = RoomArchetype.SafeRoom;
-        if (endRoom != null) endRoom.archetype = RoomArchetype.SafeRoom;
-
-        foreach (BSPNode node in leafNodes) {
-            if (node.archetype == RoomArchetype.SafeRoom) {
-                ForceSafeRoomGeometry(node);
-            }
-        }
     }
 
     void ForceSafeRoomGeometry(BSPNode node)
@@ -2654,7 +2813,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
         if (leafNodes.Count < 2) return;
 
         // Start y End room ya fueron calculados en SelectSpecialRooms()
-        List<RoomData> allRoomData = new List<RoomData>();
+        if (allRoomData == null) allRoomData = new List<RoomData>();
+        else allRoomData.Clear();
 
         // 1. Generar los Triggers de RoomData para cada habitación
         for (int i = 0; i < leafNodes.Count; i++)
@@ -2689,6 +2849,19 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     (r.y + (r.height - 1) * 0.5f) * cellSize),
                 new Vector3(Mathf.Max(cellSize, (r.width - 2) * cellSize), leafNodes[i].roomHeight,
                     Mathf.Max(cellSize, (r.height - 2) * cellSize))));
+
+            // Configurar VisualBounds amplios para Frustum Culling (cubre espacio completo de la sala, paredes, techos y fosas)
+            float extraDown = (leafNodes[i].layerIndex > 0) ? layerHeight : 0f;
+            float extraUp = (leafNodes[i].archetype == RoomArchetype.Batophobic || leafNodes[i].roomHeight > 6f) ? 14f : 4f;
+            Vector3 visualCenter = new Vector3(
+                (s.x + s.width * 0.5f) * cellSize,
+                leafNodes[i].floorElevation + (leafNodes[i].roomHeight * 0.5f) + ((extraUp - extraDown) * 0.5f),
+                (s.y + s.height * 0.5f) * cellSize);
+            Vector3 visualSize = new Vector3(
+                (s.width * cellSize) + 8f,
+                leafNodes[i].roomHeight + extraUp + extraDown + 4f,
+                (s.height * cellSize) + 8f);
+            rd.ConfigureVisualBounds(new Bounds(visualCenter, visualSize));
             RoomEntityManager population = roomTrigger.AddComponent<RoomEntityManager>();
             population.possibleEnemies = enemyPrefabs;
             population.maxEnemiesInRoom = enemiesPerRoom;
@@ -2850,15 +3023,50 @@ public class ProceduralLevelGenerator : MonoBehaviour
                         allRoomData[idxBajo].adjacentRooms.Add(allRoomData[idxAlto]);
                     if (!allRoomData[idxAlto].adjacentRooms.Contains(allRoomData[idxBajo]))
                         allRoomData[idxAlto].adjacentRooms.Add(allRoomData[idxBajo]);
+
+                    // Propagar adyacencia a los vecinos inmediatos en ambas capas para que mirar a través
+                    // de la rampa o portal vertical jamás deje huecos negros ni apague cuartos visibles
+                    foreach (var vBajo in allRoomData[idxBajo].adjacentRooms)
+                    {
+                        if (vBajo != null && !allRoomData[idxAlto].adjacentRooms.Contains(vBajo))
+                            allRoomData[idxAlto].adjacentRooms.Add(vBajo);
+                    }
+                    foreach (var vAlto in allRoomData[idxAlto].adjacentRooms)
+                    {
+                        if (vAlto != null && !allRoomData[idxBajo].adjacentRooms.Contains(vAlto))
+                            allRoomData[idxBajo].adjacentRooms.Add(vAlto);
+                    }
+                }
+            }
+        }
+
+        // Garantizar visibilidad continua para habitaciones con arquitectura 3D vertical (Pit Rooms, Atrios, Mezzanines)
+        if (plan3D != null)
+        {
+            foreach (var info in plan3D)
+            {
+                if (info != null && info.node != null)
+                {
+                    int nodeIdx = leafNodes.IndexOf(info.node);
+                    if (nodeIdx >= 0 && nodeIdx < allRoomData.Count)
+                    {
+                        allRoomData[nodeIdx].isAlwaysRendered = true;
+                    }
                 }
             }
         }
 
         MarkRoomSpecial(startRoom, "START ZONE", startRoomColor);
-        MarkRoomSpecial(endRoom, "SAFE ZONE", safeZoneColor);
+        // Nota: Se eliminó el cuarto final ("SAFE ZONE"). Ahora el escape se realiza retornando al punto de inicio.
         
         SpawnScatteredObjects();
         SpawnKeynotes();
+
+        // Notificar al Gestor de Renderizado Dinámico con todas las habitaciones construidas
+        if (DynamicLevelRenderer.Instance != null)
+        {
+            DynamicLevelRenderer.Instance.OnLevelGenerated(leafNodes, allRoomData);
+        }
     }
 
     void SpawnScatteredObjects()
@@ -3004,20 +3212,82 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 GameObject keynote = Instantiate(keynotePrefab, spawnPos, rot);
                 keynote.transform.SetParent(node.dynamicContainer != null ? node.dynamicContainer.transform : levelParent.transform);
                 
+                // Asignar eventos de keynote (A: Registro, B: Fobia Presuntiva, C: Misión) con textos concisos y no densos
+                Keynote kn = keynote.GetComponent<Keynote>();
+                if (kn == null) kn = keynote.AddComponent<Keynote>();
+
+                int idx = spawned % 6;
+                switch (idx)
+                {
+                    case 0:
+                        // Evento A: Lee parte de un registro
+                        kn.eventType = KeynoteEventType.RegistroNarrativo;
+                        kn.storyTitle = "Registro #01 · Bitácora de Campo";
+                        kn.storyText = "\"Día 3. Los corredores mutan al parpadear. Alguien dejó marcas en las columnas tratando de cartografiar este laberinto infinito.\"";
+                        kn.missionText = "";
+                        break;
+                    case 1:
+                        // Evento B: Fobia Presuntiva (Nyctophobia)
+                        kn.eventType = KeynoteEventType.FobiaPresuntiva;
+                        kn.storyTitle = "Registro #02 · Foco en Penumbra";
+                        kn.storyText = "\"Las luces parpadean con un zumbido macabro. La oscuridad aquí no está vacía: sientes que algo se mueve cuando no hay luz.\"";
+                        kn.associatedPhobia = PhobiaType.Nyctophobia;
+                        kn.missionText = "";
+                        break;
+                    case 2:
+                        // Evento C: Se le otorga una misión
+                        kn.eventType = KeynoteEventType.MisionExploracion;
+                        kn.storyTitle = "Registro #03 · Directiva Táctica";
+                        kn.storyText = "\"Mensaje de auxilio interceptado: Hay un punto de abastecimiento cruzando los atrios del sector este.\"";
+                        kn.missionText = "Cruza los atrios centrales e inspecciona el sector este.";
+                        break;
+                    case 3:
+                        // Evento B: Fobia Presuntiva (Agoraphobia)
+                        kn.eventType = KeynoteEventType.FobiaPresuntiva;
+                        kn.storyTitle = "Registro #04 · Vacío Estructural";
+                        kn.storyText = "\"Los techos se abren hacia una inmensidad asfixiante. Quedar al descubierto en estas salas gigantescas atrae presencias.\"";
+                        kn.associatedPhobia = PhobiaType.Agoraphobia;
+                        kn.missionText = "";
+                        break;
+                    case 4:
+                        // Evento A: Lee parte de un registro
+                        kn.eventType = KeynoteEventType.RegistroNarrativo;
+                        kn.storyTitle = "Registro #05 · Nota del Desconocido";
+                        kn.storyText = "\"Una frase grabada en el marco: 'El camino de regreso no está hacia adelante; recuerda siempre la sala por donde entraste'.\"";
+                        kn.missionText = "";
+                        break;
+                    case 5:
+                    default:
+                        // Evento B: Fobia Presuntiva (Claustrophobia)
+                        kn.eventType = KeynoteEventType.FobiaPresuntiva;
+                        kn.storyTitle = "Registro #06 · Pasaje Estrecho";
+                        kn.storyText = "\"Los pasillos se angostan súbitamente. El aire se vuelve denso y las paredes parecen cerrarse sobre el pecho.\"";
+                        kn.associatedPhobia = PhobiaType.Claustrophobia;
+                        kn.missionText = "";
+                        break;
+                }
+                kn.completionText = $"Keynote {spawned + 1} descifrada.";
+
                 spawned++;
             }
+        }
+
+        if (MissionManager.Instance != null && spawned > 0)
+        {
+            MissionManager.Instance.InitKeynoteCount(spawned);
         }
     }
 
     void MarkRoomSpecial(BSPNode node, string label, Color col)
     {
+        if (node == null) return;
         RectInt r = node.room;
         // El verdadero centro geométrico de los cuartos considera que los índices van de 0 a (size - 1)
         Vector3 center = new Vector3((r.x + (r.width - 1) / 2f) * cellSize, 0.1f, (r.y + (r.height - 1) / 2f) * cellSize);
         
         GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         marker.transform.position = center;
-        marker.transform.localScale = new Vector3(2f, 0.05f, 2f);
+        marker.transform.localScale = new Vector3(2.5f, 0.05f, 2.5f);
         marker.GetComponent<Renderer>().material.color = col;
         marker.name = label;
         
@@ -3049,13 +3319,12 @@ public class ProceduralLevelGenerator : MonoBehaviour
                     if (cc != null) cc.enabled = true;
                 }
             }
-        }
-        else if (label == "SAFE ZONE")
-        {
+
+            // Trigger de retorno y escape al inicio tras recolectar la última keynote
             BoxCollider trigger = marker.AddComponent<BoxCollider>();
             trigger.isTrigger = true;
-            trigger.size = new Vector3(2f, 10f, 2f);
-            marker.AddComponent<EndZoneTrigger>();
+            trigger.size = new Vector3(Mathf.Max(3.5f, r.width * cellSize * 0.7f), 6f, Mathf.Max(3.5f, r.height * cellSize * 0.7f));
+            marker.AddComponent<StartZoneEscapeTrigger>();
         }
     }
 
@@ -3343,6 +3612,47 @@ public class EndZoneTrigger : MonoBehaviour
             if (ControladorNivel.Instancia != null)
             {
                 ControladorNivel.Instancia.GanarJuego();
+            }
+        }
+    }
+}
+
+public class StartZoneEscapeTrigger : MonoBehaviour
+{
+    private Renderer markerRenderer;
+
+    void Start()
+    {
+        markerRenderer = GetComponent<Renderer>();
+    }
+
+    void Update()
+    {
+        if (MissionManager.Instance != null && MissionManager.Instance.canEscapeToStart && markerRenderer != null)
+        {
+            float pingPong = Mathf.PingPong(Time.time * 2.5f, 1f);
+            markerRenderer.material.color = Color.Lerp(Color.green, new Color(0.2f, 1f, 0.5f), pingPong);
+            transform.localScale = Vector3.Lerp(new Vector3(2.5f, 0.05f, 2.5f), new Vector3(3.2f, 0.08f, 3.2f), pingPong);
+        }
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        VerificarEscape(other);
+    }
+
+    private void OnTriggerStay(Collider other)
+    {
+        VerificarEscape(other);
+    }
+
+    private void VerificarEscape(Collider other)
+    {
+        if (other.CompareTag("Player") || other.name.Contains("Player") || other.name.Contains("Jugador"))
+        {
+            if (MissionManager.Instance != null && MissionManager.Instance.canEscapeToStart)
+            {
+                MissionManager.Instance.CompletarEscapeInicio();
             }
         }
     }

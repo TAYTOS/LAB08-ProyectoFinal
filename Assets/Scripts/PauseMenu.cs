@@ -137,14 +137,25 @@ public class PauseMenu : MonoBehaviour
         GameIntroductionUI.Show(true);
     }
 
+    private bool volumeDirty;
+
     public void CambiarVolumenGeneral(float volumen)
     {
         if (Instance != null && Instance != this) { Instance.CambiarVolumenGeneral(volumen); return; }
         AudioListener.volume = Mathf.Clamp01(volumen);
         PlayerPrefs.SetFloat(GameSettings.VolumeKey, AudioListener.volume);
-        PlayerPrefs.Save();
+        volumeDirty = true;
         if (sliderVolumen != null) sliderVolumen.SetValueWithoutNotify(AudioListener.volume);
     }
+
+    void FlushPendingPrefs()
+    {
+        if (!volumeDirty) return;
+        volumeDirty = false;
+        PlayerPrefs.Save();
+    }
+
+    void OnDisable() { FlushPendingPrefs(); }
     public void AumentarSonido() { CambiarVolumenGeneral(AudioListener.volume + 0.1f); }
     public void BajarSonido() { CambiarVolumenGeneral(AudioListener.volume - 0.1f); }
 

@@ -196,12 +196,14 @@ public class OptionsMenuUI : MonoBehaviour
     {
         RectTransform rect = CreateRect(objectName, parent, position, size);
         Image image = rect.gameObject.AddComponent<Image>();
-        image.color = new Color(0.16f, 0.2f, 0.21f);
+        image.color = Color.white;
         Button button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         ColorBlock colors = button.colors;
-        colors.highlightedColor = new Color(0.76f, 0.94f, 0.88f);
+        colors.normalColor = new Color(0.16f, 0.2f, 0.21f);
+        colors.highlightedColor = new Color(0.28f, 0.42f, 0.38f);
         colors.selectedColor = colors.highlightedColor;
+        colors.pressedColor = new Color(0.11f, 0.15f, 0.16f);
         button.colors = colors;
         Text text = CreateText(rect, "Texto", label, Vector2.zero, size - new Vector2(14f, 4f), 18, TextAnchor.MiddleCenter);
         Stretch(text.rectTransform);

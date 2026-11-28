@@ -2,9 +2,9 @@ using UnityEngine;
 
 public class CalmingPill : MonoBehaviour
 {
-    public float duration = 15f;
+    public float duration = 0f;
     public PillPowerMode pillPowerType = PillPowerMode.Estandar;
-    public bool setPlayerPowerModeOnPickup = false;
+    public bool setPlayerPowerModeOnPickup = true;
     public bool IsConsumed { get; private set; }
     private Vector3 restingPosition;
 

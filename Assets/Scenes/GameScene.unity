@@ -2985,7 +2985,7 @@ MonoBehaviour:
     enemiesIncreasePerLevel: 1
     maxLevel: 2
   useRandomSeed: 1
-  levelSeed: MI_SEMILLA
+  levelSeed: baobas
   seedActual: 0
   mapWidth: 150
   mapDepth: 150
@@ -3242,6 +3242,7 @@ MonoBehaviour:
   startRoomColor: {r: 0, g: 1, b: 0, a: 1}
   safeZoneColor: {r: 0, g: 0, b: 1, a: 1}
   showDebugZones: 1
+  allRoomData: []
 --- !u!4 &1613704568
 Transform:
   m_ObjectHideFlags: 0
@@ -3559,6 +3560,7 @@ MonoBehaviour:
   currentAnxiety: 0
   maxAnxiety: 750
   baseRecoveryRate: 7
+  activeTraumas: []
   activePhobias: 
   criticalThreshold: 400
   entitySpawnThreshold: 650
@@ -3724,6 +3726,7 @@ MonoBehaviour:
   isMissionUIActive: 0
   collectedKeynotes: 0
   totalKeynotes: 0
+  canEscapeToStart: 0
 --- !u!4 &2099270868
 Transform:
   m_ObjectHideFlags: 0

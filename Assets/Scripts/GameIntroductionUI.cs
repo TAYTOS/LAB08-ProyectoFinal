@@ -90,7 +90,7 @@ public class GameIntroductionUI : MonoBehaviour
             new Vector2(0, 162), new Vector2(750, 36), 19, TextAnchor.MiddleCenter);
         AddRow(card, "01  EXPLORA", "WASD: moverte · Shift: correr · F: linterna · M: mapa\nAcércate a un keynote, míralo y pulsa E para recogerlo.", 104);
         AddRow(card, "02  CONTROLA LA ANSIEDAD", "Las entidades aparecen desde el nivel 1. Mirarlas mucho tiempo o salir\nrápido de su habitación aumenta la ansiedad. En estado crítico te persiguen.", 24);
-        AddRow(card, "03  INVIERTE LA PERSECUCIÓN", "Busca una pastilla verde y pulsa E: te calma y te da 15 s de poder.\nLas entidades huyen; acércate y pulsa E para neutralizarlas.", -56);
+        AddRow(card, "03  INVIERTE LA PERSECUCIÓN", "Busca una pastilla y pulsa E: te calma y activa poder temporal (Q o 1-3 cambia modo).\nLas entidades huyen; acércate y pulsa E o lánzales proyectiles para neutralizarlas.", -56);
         AddRow(card, "04  PRUEBA LOS LANZAMIENTOS", "Clic derecho: ver la trayectoria · Clic izquierdo / G: lanzar\nT: anticipar un blanco móvil · Esc: pausa, ayuda y sensibilidad.", -136);
         Button close = OptionsMenuUI.CreateButton(card, "ContinueIntroductionButton", "Continuar", new Vector2(0, -210), new Vector2(260, 42), Close);
         closeLabel = close.GetComponentInChildren<Text>();

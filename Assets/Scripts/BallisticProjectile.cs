@@ -124,15 +124,17 @@ public class BallisticProjectile : MonoBehaviour
             else hit.collider?.SendMessageUpwards("ReceiveProjectileImpact", SendMessageOptions.DontRequireReceiver);
         }
 
-        // Si la pastilla está activa, infligir daño residual en área a enemigos cercanos
+        // Si la pastilla está activa, infligir daño residual en área a enemigos cercanos (sin duplicar por múltiples colliders)
         if (empowered && radiusOfDanger > 0.5f)
         {
             Collider[] colliders = Physics.OverlapSphere(hit.point, radiusOfDanger, ~((1 << 2) | (1 << 9)));
+            var damagedEnemies = new System.Collections.Generic.HashSet<EnemyHealth>();
+            if (directHealth != null) damagedEnemies.Add(directHealth);
             foreach (var col in colliders)
             {
                 if (col == hit.collider) continue;
                 EnemyHealth splashHealth = col.GetComponentInParent<EnemyHealth>();
-                if (splashHealth != null && splashHealth != directHealth && !splashHealth.IsDead)
+                if (splashHealth != null && !splashHealth.IsDead && damagedEnemies.Add(splashHealth))
                 {
                     splashHealth.TakeDamage(danio * 0.6f, col.bounds.center);
                 }
