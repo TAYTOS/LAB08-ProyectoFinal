@@ -15,9 +15,26 @@ public class SimplePlayerController : MonoBehaviour
     public float jumpBufferTime = 0.18f;
     public LayerMask groundCheckLayers = ~0;
 
+    [Header("Escalada en Pared")]
+    public float maxClimbDuration = 3f;
+    public float climbSpeed = 3.2f;
+    public float climbStrafeSpeed = 2.2f;
+    public float wallCheckDistance = 0.65f;
+    public float climbAnxietyCostPerSecond = 14f;
+    public LayerMask climbableLayers = ~0;
+
     private float coyoteCounter = 0f;
     private float jumpBufferCounter = 0f;
     private bool isJumping = false;
+    private float climbTimeRemaining = 3f;
+    private Vector3 currentWallNormal;
+    private float spaceHoldTime = 0f;
+    private float mantleTimer = 0f;
+    private Vector3 mantleForwardDir;
+
+    public bool IsClimbing { get; private set; }
+    public float ClimbTimeRemaining => climbTimeRemaining;
+    public float MaxClimbDuration => maxClimbDuration;
 
     [Header("Cámara (Mirar con el Mouse)")]
     public float mouseSensitivity = GameSettings.DefaultMouseSensitivity;
@@ -31,11 +48,38 @@ public class SimplePlayerController : MonoBehaviour
     
     private Transform cameraPivot;
     private CharacterController controller;
+    private float normalControllerHeight = 2f;
     private float verticalRotation = 0f;
+    private float yawAngle = 0f;
+    private Vector3 gravityDirection = Vector3.down;
+    private Quaternion gravityBasis = Quaternion.identity;
+    private Quaternion targetGravityBasis = Quaternion.identity;
     private Vector3 velocity;
     private Light flashlight;
     private Vector3 lastSafePosition;
 
+    [Header("Esfuerzo Persistente e Hiperventilación")]
+    public float sprintEffortThreshold = 2.5f;
+    public float sprintAnxietyPerSecond = 6f;
+    public float hyperventilationThreshold = 0.6f;
+
+    private float continuousSprintTime = 0f;
+    private float shakeTimer = 0f;
+    private float shakeIntensity = 0f;
+    private float baseCameraFov = 60f;
+    private Vector3 baseCameraLocalPos = Vector3.zero;
+    private bool baseCameraCaptured = false;
+
+    public void AddCameraShake(float intensity, float duration)
+    {
+        shakeIntensity = Mathf.Max(shakeIntensity, intensity);
+        shakeTimer = Mathf.Max(shakeTimer, duration);
+    }
+
+    public Vector3 CurrentGravityDirection => gravityDirection;
+    public Vector3 CurrentUpDirection => -gravityDirection;
+    public bool IsFlashlightOn => flashlight != null && flashlight.enabled;
+    public Transform FlashlightTransform => flashlight != null ? flashlight.transform : playerCamera;
     public static SimplePlayerController Instance { get; private set; }
 
     void Awake()
@@ -47,6 +91,8 @@ public class SimplePlayerController : MonoBehaviour
         
         // 1. Configuración Automática del Controlador y Físicas
         controller = GetComponent<CharacterController>();
+        normalControllerHeight = controller.height;
+        yawAngle = transform.eulerAngles.y;
         controller.slopeLimit = 55f;
         controller.stepOffset = 0.5f;
         controller.skinWidth = 0.08f;
@@ -189,28 +235,106 @@ public class SimplePlayerController : MonoBehaviour
         }
     }
 
+    public void SetGravityOrientation(RoomGravityOrientation orientation)
+    {
+        gravityDirection = GravityEventManager.GetGravityVector(orientation);
+        Vector3 targetUp = -gravityDirection;
+        if (orientation == RoomGravityOrientation.DeCabeza)
+        {
+            targetGravityBasis = Quaternion.AngleAxis(180f, Vector3.forward);
+        }
+        else if (orientation == RoomGravityOrientation.Normal)
+        {
+            targetGravityBasis = Quaternion.identity;
+        }
+        else
+        {
+            targetGravityBasis = Quaternion.FromToRotation(Vector3.up, targetUp);
+        }
+
+        // En gravedad lateral, usar cápsula esférica (height = radius * 2) para evitar enganches en paredes/techos
+        if (controller != null)
+        {
+            bool isSideways = Mathf.Abs(gravityDirection.y) < 0.5f;
+            controller.height = isSideways ? Mathf.Max(0.8f, controller.radius * 2f) : normalControllerHeight;
+        }
+
+        IsClimbing = false;
+        mantleTimer = 0f;
+        isJumping = false;
+        velocity = gravityDirection * 2f;
+    }
+
     void Look()
     {
+        // Interpolar suavemente la base de orientación hacia la gravedad activa
+        gravityBasis = Quaternion.Slerp(gravityBasis, targetGravityBasis, Time.deltaTime * 6f);
+
         // Usar el Nuevo Sistema de Input para el Mouse
-        if (Mouse.current == null) return;
-        
-        float mouseX = Mouse.current.delta.x.ReadValue() * mouseSensitivity;
-        float mouseY = Mouse.current.delta.y.ReadValue() * mouseSensitivity;
+        if (Mouse.current != null)
+        {
+            float mouseX = Mouse.current.delta.x.ReadValue() * mouseSensitivity;
+            float mouseY = Mouse.current.delta.y.ReadValue() * mouseSensitivity;
+            yawAngle += mouseX;
+            verticalRotation = Mathf.Clamp(verticalRotation - mouseY, -85f, 85f);
+        }
 
-        // Rotar al jugador en el eje Y (izquierda/derecha)
-        transform.Rotate(Vector3.up * mouseX);
+        transform.rotation = gravityBasis * Quaternion.Euler(0f, yawAngle, 0f);
 
-        // Rotar la cámara o el pivote en el eje X (arriba/abajo) con límite
-        verticalRotation -= mouseY;
-        verticalRotation = Mathf.Clamp(verticalRotation, -85f, 85f);
-        
         if (cameraPivot != null)
         {
             cameraPivot.localRotation = Quaternion.Euler(verticalRotation, 0f, 0f);
         }
-        else
+        else if (playerCamera != null)
         {
             playerCamera.localRotation = Quaternion.Euler(verticalRotation, 0f, 0f);
+        }
+
+        ApplyHyperventilationAndShake();
+    }
+
+    void ApplyHyperventilationAndShake()
+    {
+        if (playerCamera == null) return;
+        Camera cam = playerCamera.GetComponent<Camera>();
+        if (!baseCameraCaptured)
+        {
+            baseCameraLocalPos = playerCamera.localPosition;
+            if (cam != null) baseCameraFov = cam.fieldOfView;
+            baseCameraCaptured = true;
+        }
+
+        Vector3 offset = Vector3.zero;
+        float targetFov = baseCameraFov;
+
+        // 1. Hiperventilación por ansiedad alta (>= 60%)
+        if (AnxietyManager.Instance != null && AnxietyManager.Instance.maxAnxiety > 0f && !AnxietyManager.Instance.isDead)
+        {
+            float ratio = AnxietyManager.Instance.currentAnxiety / AnxietyManager.Instance.maxAnxiety;
+            if (ratio >= hyperventilationThreshold)
+            {
+                float t = Mathf.InverseLerp(hyperventilationThreshold, 1f, ratio);
+                float breathFreq = Mathf.Lerp(4.5f, 9.5f, t);
+                float breath = Mathf.Sin(Time.time * breathFreq);
+                offset.y += breath * Mathf.Lerp(0.015f, 0.045f, t);
+                offset.x += Mathf.Cos(Time.time * breathFreq * 0.5f) * Mathf.Lerp(0.008f, 0.025f, t);
+                targetFov = baseCameraFov + breath * Mathf.Lerp(1.5f, 4.5f, t);
+            }
+        }
+
+        // 2. Temblores / Terremotos (Camera Shake)
+        if (shakeTimer > 0f)
+        {
+            shakeTimer -= Time.deltaTime;
+            float mag = shakeIntensity * Mathf.Clamp01(shakeTimer + 0.25f);
+            offset += Random.insideUnitSphere * mag;
+            if (shakeTimer <= 0f) shakeIntensity = 0f;
+        }
+
+        playerCamera.localPosition = Vector3.Lerp(playerCamera.localPosition, baseCameraLocalPos + offset, Time.deltaTime * 18f);
+        if (cam != null)
+        {
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, Time.deltaTime * 8f);
         }
     }
 
@@ -240,14 +364,35 @@ public class SimplePlayerController : MonoBehaviour
         Vector3 move = transform.right * x + transform.forward * z;
         if (move.sqrMagnitude > 1f) move.Normalize();
 
-        // Comprobación de suelo híbrida (CharacterController + SphereCast para rampas y desniveles 3D)
-        bool isGrounded = controller.isGrounded;
-        if (!isGrounded && velocity.y <= 0.1f)
+        // Esfuerzo persistente al correr continuamente aumenta la ansiedad
+        if (isSprinting && move.sqrMagnitude > 0.1f)
         {
-            Vector3 sphereOrigin = transform.position + Vector3.up * 0.2f;
-            if (Physics.SphereCast(sphereOrigin, 0.25f, Vector3.down, out RaycastHit hit, 0.35f, groundCheckLayers, QueryTriggerInteraction.Ignore))
+            continuousSprintTime += Time.deltaTime;
+            if (continuousSprintTime >= sprintEffortThreshold && AnxietyManager.Instance != null && sprintAnxietyPerSecond > 0f)
             {
-                if (Vector3.Angle(hit.normal, Vector3.up) <= controller.slopeLimit)
+                AnxietyManager.Instance.AddAnxiety(sprintAnxietyPerSecond * Time.deltaTime);
+            }
+        }
+        else
+        {
+            continuousSprintTime = Mathf.Max(0f, continuousSprintTime - Time.deltaTime * 1.5f);
+        }
+
+        Vector3 upDir = -gravityDirection;
+        float gravMag = Mathf.Abs(gravity);
+        float gravSpeed = Vector3.Dot(velocity, gravityDirection); // > 0 cayendo hacia gravityDirection
+
+        // Comprobación de superficie de apoyo en la dirección de gravedad activa (soporta las 6 orientaciones)
+        bool isGrounded = (gravityDirection == Vector3.down && controller.isGrounded);
+        if (!isGrounded && gravSpeed >= -0.1f)
+        {
+            Vector3 sphereOrigin = transform.position + upDir * 0.15f;
+            float checkDist = (controller.height * 0.5f) + 0.18f;
+            float checkRadius = Mathf.Max(0.22f, controller.radius * 0.85f);
+            if (Physics.SphereCast(sphereOrigin, checkRadius, gravityDirection, out RaycastHit hit, checkDist, groundCheckLayers, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.transform != transform && !hit.transform.IsChildOf(transform)
+                    && Vector3.Angle(hit.normal, upDir) <= controller.slopeLimit)
                 {
                     isGrounded = true;
                 }
@@ -258,9 +403,10 @@ public class SimplePlayerController : MonoBehaviour
         {
             coyoteCounter = coyoteTime;
             isJumping = false;
-            if (velocity.y < 0f)
+            climbTimeRemaining = maxClimbDuration;
+            if (gravSpeed > 0f)
             {
-                velocity.y = -3.5f; // Mantener pegado al suelo y a rampas en bajada
+                velocity = gravityDirection * 3.5f; // Mantener pegado a la superficie de apoyo actual
             }
         }
         else
@@ -268,8 +414,12 @@ public class SimplePlayerController : MonoBehaviour
             coyoteCounter -= Time.deltaTime;
         }
 
-        // Buffer de entrada de salto (Espacio)
+        // Buffer de entrada de salto / escalada (Espacio)
         bool jumpPressed = (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame) || Input.GetKeyDown(KeyCode.Space);
+        bool jumpHeld = (Keyboard.current != null && Keyboard.current.spaceKey.isPressed) || Input.GetKey(KeyCode.Space);
+        if (jumpHeld) spaceHoldTime += Time.deltaTime;
+        else spaceHoldTime = 0f;
+
         if (jumpPressed)
         {
             jumpBufferCounter = jumpBufferTime;
@@ -279,10 +429,81 @@ public class SimplePlayerController : MonoBehaviour
             jumpBufferCounter -= Time.deltaTime;
         }
 
-        // Ejecutar salto
+        // Si está completando una subida de borde (mantle) sobre una plataforma/esquina (respetando la gravedad actual)
+        if (mantleTimer > 0f)
+        {
+            mantleTimer -= Time.deltaTime;
+            Vector3 mantleVel = mantleTimer > 0.14f
+                ? (upDir * (climbSpeed * 1.9f) + mantleForwardDir * 1.8f)
+                : (mantleForwardDir * 4.5f + upDir * 0.8f);
+            velocity = Vector3.zero;
+            controller.Move(mantleVel * Time.deltaTime);
+            return;
+        }
+
+        // Detección y lógica de escalada en pared relativa a la gravedad activa (upDir)
+        bool wallInFront = TryDetectClimbableWall(upDir, out RaycastHit wallHit);
+        bool wantsClimb = jumpHeld && climbTimeRemaining > 0f && (!isGrounded || (z > 0.1f && spaceHoldTime >= 0.08f));
+
+        if (wantsClimb && wallInFront)
+        {
+            IsClimbing = true;
+            isJumping = false;
+            currentWallNormal = Vector3.ProjectOnPlane(wallHit.normal, upDir);
+            if (currentWallNormal.sqrMagnitude > 0.001f) currentWallNormal.Normalize();
+            else currentWallNormal = -Vector3.ProjectOnPlane(transform.forward, upDir).normalized;
+
+            climbTimeRemaining = Mathf.Max(0f, climbTimeRemaining - Time.deltaTime);
+
+            // Costo de ansiedad mientras escala
+            if (AnxietyManager.Instance != null && climbAnxietyCostPerSecond > 0f)
+            {
+                AnxietyManager.Instance.AddAnxiety(climbAnxietyCostPerSecond * Time.deltaTime);
+            }
+
+            // Movimiento relativo a upDir (W o solo Espacio sube hacia upDir; S baja) y deslizamiento en esquinas
+            float verticalInput = z < -0.1f ? -0.8f : 1f;
+
+            // Auto-mantle: si al subir ya no hay pared a la altura de la cabeza (en dirección upDir), elevarse sobre el borde
+            if (verticalInput > 0f && IsLedgeTopClear(currentWallNormal, upDir))
+            {
+                mantleTimer = 0.28f;
+                mantleForwardDir = -currentWallNormal;
+                IsClimbing = false;
+                velocity = Vector3.zero;
+                return;
+            }
+
+            // En sistema izquierdo de Unity, Cross(normal, upDir) apunta a la derecha del jugador mirando el muro;
+            // además alineamos con transform.right para que D siempre vaya a tu derecha visual y A a tu izquierda.
+            Vector3 wallRight = Vector3.Cross(currentWallNormal, upDir).normalized;
+            if (Vector3.Dot(wallRight, transform.right) < 0f) wallRight = -wallRight;
+            float adherePush = wallHit.distance > (controller.radius + 0.15f) ? 0.35f : 0f;
+            Vector3 climbMove = upDir * (verticalInput * climbSpeed)
+                + wallRight * (x * climbStrafeSpeed)
+                - currentWallNormal * adherePush;
+
+            velocity = Vector3.zero;
+            controller.Move(climbMove * Time.deltaTime);
+            return;
+        }
+        else if (IsClimbing)
+        {
+            // Si perdió el contacto por subir sobre el borde superior mientras mantenía Espacio, activar mantle suave
+            if (!wallInFront && jumpHeld && climbTimeRemaining > 0f)
+            {
+                mantleTimer = 0.24f;
+                mantleForwardDir = Vector3.ProjectOnPlane(-currentWallNormal + transform.forward, upDir);
+                if (mantleForwardDir.sqrMagnitude < 0.01f) mantleForwardDir = Vector3.ProjectOnPlane(transform.forward, upDir).normalized;
+                else mantleForwardDir.Normalize();
+            }
+            IsClimbing = false;
+        }
+
+        // Ejecutar salto en la dirección opuesta a la gravedad activa
         if (jumpBufferCounter > 0f && coyoteCounter > 0f && !isJumping)
         {
-            velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
+            velocity = upDir * Mathf.Sqrt(jumpHeight * 2f * gravMag);
             jumpBufferCounter = 0f;
             coyoteCounter = 0f;
             isJumping = true;
@@ -290,25 +511,78 @@ public class SimplePlayerController : MonoBehaviour
 
         // Salto variable: al soltar la tecla mientras sube rápido, se reduce manteniendo altura mínima segura
         bool jumpReleased = (Keyboard.current != null && Keyboard.current.spaceKey.wasReleasedThisFrame) || Input.GetKeyUp(KeyCode.Space);
-        float minJumpVelocity = Mathf.Sqrt(1.1f * -2f * gravity);
-        if (jumpReleased && velocity.y > minJumpVelocity && isJumping)
+        float minJumpVelocity = Mathf.Sqrt(1.1f * 2f * gravMag);
+        float currentUpSpeed = Vector3.Dot(velocity, upDir);
+        if (jumpReleased && currentUpSpeed > minJumpVelocity && isJumping)
         {
-            velocity.y = minJumpVelocity;
+            velocity = upDir * minJumpVelocity;
         }
 
-        // Aplicar gravedad
-        velocity.y += gravity * Time.deltaTime;
+        // Aplicar gravedad en la dirección activa
+        velocity += gravityDirection * (gravMag * Time.deltaTime);
 
-        // Unificar movimiento horizontal y vertical en UNA SOLA llamada por frame
-        // Esto previene jittering, garantiza isGrounded consistente y respuesta inmediata en rampas
+        // Unificar movimiento horizontal (en el plano de la gravedad actual) y vertical en una sola llamada
         Vector3 totalMovement = (move * currentSpeed + velocity) * Time.deltaTime;
         CollisionFlags flags = controller.Move(totalMovement);
 
-        // Si choca contra un techo mientras salta, cancelar la inercia ascendente
-        if ((flags & CollisionFlags.Above) != 0 && velocity.y > 0f)
+        // Si choca contra un techo (en sentido upDir) mientras salta, cancelar la inercia ascendente
+        if (Vector3.Dot(velocity, upDir) > 0f)
         {
-            velocity.y = -0.5f;
+            bool hitRoof = (gravityDirection == Vector3.down && (flags & CollisionFlags.Above) != 0)
+                || (gravityDirection != Vector3.down && Physics.SphereCast(transform.position, controller.radius * 0.8f, upDir, out RaycastHit _, controller.height * 0.5f + 0.1f, groundCheckLayers, QueryTriggerInteraction.Ignore));
+            if (hitRoof)
+            {
+                velocity = gravityDirection * 0.5f;
+            }
         }
+    }
+
+    private static readonly float[] climbCheckHeights = { 0.35f, -0.25f };
+    private static readonly float[] climbCheckAngles = { 0f, -30f, 30f };
+
+    bool TryDetectClimbableWall(Vector3 upDir, out RaycastHit bestHit)
+    {
+        bestHit = default;
+        bool found = false;
+        float bestDist = float.MaxValue;
+        float castDist = (controller != null ? controller.radius : 0.4f) + wallCheckDistance;
+        Vector3 flatForward = Vector3.ProjectOnPlane(transform.forward, upDir);
+        if (flatForward.sqrMagnitude < 0.001f) flatForward = transform.forward;
+        else flatForward.Normalize();
+
+        // Comprobar 2 alturas relativas a upDir (pecho y rodillas) y 3 ángulos alrededor de upDir
+        for (int h = 0; h < climbCheckHeights.Length; h++)
+        {
+            Vector3 origin = transform.position + upDir * climbCheckHeights[h];
+            for (int a = 0; a < climbCheckAngles.Length; a++)
+            {
+                float angle = climbCheckAngles[a];
+                Vector3 dir = angle == 0f ? flatForward : Quaternion.AngleAxis(angle, upDir) * flatForward;
+                if (Physics.SphereCast(origin, 0.24f, dir, out RaycastHit hit, castDist, climbableLayers, QueryTriggerInteraction.Ignore))
+                {
+                    if (hit.transform != transform && !hit.transform.IsChildOf(transform)
+                        && Mathf.Abs(Vector3.Dot(hit.normal, upDir)) < 0.4f)
+                    {
+                        if (hit.distance < bestDist)
+                        {
+                            bestDist = hit.distance;
+                            bestHit = hit;
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    bool IsLedgeTopClear(Vector3 wallNormal, Vector3 upDir)
+    {
+        float halfH = controller != null ? controller.height * 0.5f : 0.9f;
+        Vector3 headOrigin = transform.position + upDir * (halfH + 0.15f);
+        float checkDist = (controller != null ? controller.radius : 0.4f) + wallCheckDistance + 0.3f;
+        // Si a la altura de la cabeza (relativa a upDir) no hay pared hacia la normal invertida, estamos en el borde
+        return !Physics.SphereCast(headOrigin, 0.22f, -wallNormal, out RaycastHit _, checkDist, climbableLayers, QueryTriggerInteraction.Ignore);
     }
 
     /// <summary>
@@ -322,6 +596,9 @@ public class SimplePlayerController : MonoBehaviour
         coyoteCounter = 0f;
         jumpBufferCounter = 0f;
         isJumping = false;
+        IsClimbing = false;
+        mantleTimer = 0f;
+        climbTimeRemaining = maxClimbDuration;
 
         transform.position = targetPosition;
         lastSafePosition = targetPosition;

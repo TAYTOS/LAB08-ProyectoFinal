@@ -76,9 +76,12 @@ public class PredictiveThrower : MonoBehaviour
         return line;
     }
 
+    public bool requirePowerPillToShoot = true;
+
     bool CanThrow()
     {
-        return Time.timeScale > 0f && !OptionsMenuUI.IsOpen && !GameIntroductionUI.IsOpen
+        bool powerOk = !requirePowerPillToShoot || (PlayerPowerState.Instance != null && PlayerPowerState.Instance.CanShoot);
+        return powerOk && Time.timeScale > 0f && !OptionsMenuUI.IsOpen && !GameIntroductionUI.IsOpen
             && !OptionsMenuUI.EscapeConsumedThisFrame && (anxiety == null || !anxiety.isDead)
             && (player == null || player.enabled);
     }

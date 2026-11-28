@@ -114,19 +114,25 @@ public class DynamicLevelRenderer : MonoBehaviour
 
     public void ApplyAtmosphericFog()
     {
+        // Oscuridad ambiental real: salas sin focos quedan verdaderamente oscuras
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.015f, 0.015f, 0.018f, 1f);
+        RenderSettings.ambientIntensity = 0.05f;
+
         if (!enableBackroomsFog) return;
 
+        Color darkFog = new Color(0.03f, 0.03f, 0.025f, 1f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
         RenderSettings.fogStartDistance = fogStartDistance;
         RenderSettings.fogEndDistance = fogEndDistance;
-        RenderSettings.fogColor = backroomsFogColor;
+        RenderSettings.fogColor = darkFog;
 
         if (mainCamera == null) LocatePlayerAndCamera();
         if (mainCamera != null)
         {
             mainCamera.clearFlags = CameraClearFlags.SolidColor;
-            mainCamera.backgroundColor = backroomsFogColor;
+            mainCamera.backgroundColor = darkFog;
         }
     }
 
@@ -205,13 +211,14 @@ public class DynamicLevelRenderer : MonoBehaviour
         float closestDistSq = float.MaxValue;
         RoomData fallbackClosestRoom = null;
         float fallbackDistSq = float.MaxValue;
+        RoomData anyLayerClosestRoom = null;
 
         foreach (var r in allRooms)
         {
             if (r == null) continue;
 
             // Comprobación exacta espacial (con validación de altura Y y padding)
-            if (r.ContainsMovementPoint(playerPos, 0.5f))
+            if (r.ContainsMovementPoint(playerPos, 0.5f) || (r.layerIndex == playerLayer && r.VisualBounds.Contains(playerPos)))
             {
                 if (r.layerIndex == playerLayer)
                 {
@@ -233,10 +240,11 @@ public class DynamicLevelRenderer : MonoBehaviour
             if (dSq < fallbackDistSq)
             {
                 fallbackDistSq = dSq;
+                anyLayerClosestRoom = r;
             }
         }
 
-        if (currentRoom == null) currentRoom = fallbackClosestRoom;
+        if (currentRoom == null) currentRoom = fallbackClosestRoom ?? anyLayerClosestRoom;
 
         reusableRoomsToShow.Clear();
         reusableBfsQueue.Clear();

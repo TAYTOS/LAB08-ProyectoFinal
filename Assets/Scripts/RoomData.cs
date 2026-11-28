@@ -1,6 +1,17 @@
 using UnityEngine;
 using System.Collections.Generic;
 
+public enum RoomCategory
+{
+    HabitacionSegura,
+    HabitacionComun,
+    ColumnasUniformes,
+    ColumnasIrregulares,
+    CorredorSimple,
+    Almacen,
+    Galeria
+}
+
 public enum RoomArchetype
 {
     Normal,
@@ -16,6 +27,7 @@ public enum RoomArchetype
 public class RoomData : MonoBehaviour
 {
     [Header("Arquetipo")]
+    public RoomCategory roomCategory = RoomCategory.HabitacionComun;
     public RoomArchetype archetype = RoomArchetype.Normal;
     [Range(0f, 1f)]
     public float archetypeIntensity = 0f;
@@ -23,6 +35,7 @@ public class RoomData : MonoBehaviour
     [Header("Capa Vertical (Layer)")]
     public int layerIndex = 0;
     public float floorElevation = 0f;
+    public RoomGravityOrientation roomOrientation = RoomGravityOrientation.Normal;
 
     [Header("Propiedades de la Habitación")]
     public float areaSize;
@@ -67,6 +80,7 @@ public class RoomData : MonoBehaviour
         {
             if (light != null) light.enabled = visible;
         }
+        cachedLightsVisible = visible;
     }
 
     private bool? cachedLightsVisible;

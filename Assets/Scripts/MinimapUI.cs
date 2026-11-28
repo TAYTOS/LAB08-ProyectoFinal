@@ -4,7 +4,8 @@ using UnityEngine.InputSystem;
 
 public class MinimapUI : MonoBehaviour
 {
-    [Header("Configuración del Minimapa")]
+    [Header("Configuración del Minimapa 2D (Desactivado por defecto en modo Mapa 3D)")]
+    public bool enable2DMinimap = false;
     public int minimapSize = 200; // Tamaño en píxeles del mapa en UI
     public UnityEngine.InputSystem.Key toggleKey = UnityEngine.InputSystem.Key.M; // Tecla para ocultar/mostrar
     
@@ -29,6 +30,7 @@ public class MinimapUI : MonoBehaviour
 
     void Start()
     {
+        if (!enable2DMinimap) { enabled = false; return; }
         TryInitializeMinimap();
     }
 
@@ -236,9 +238,38 @@ public class MinimapUI : MonoBehaviour
 
         if (cachedPlayerCam == null)
             cachedPlayerCam = playerTransform.GetComponentInChildren<Camera>();
-        float yRotation = cachedPlayerCam != null ? cachedPlayerCam.transform.eulerAngles.y
-            : (Camera.main != null ? Camera.main.transform.eulerAngles.y : playerTransform.eulerAngles.y);
+        Transform camT = cachedPlayerCam != null ? cachedPlayerCam.transform
+            : (Camera.main != null ? Camera.main.transform : playerTransform);
+
+        // Proyectar forward sobre XZ para evitar saltos de 180° (gimbal lock) al estar de cabeza o en paredes
+        Vector3 flatFwd = camT.forward;
+        flatFwd.y = 0f;
+        if (flatFwd.sqrMagnitude < 0.01f)
+        {
+            flatFwd = camT.up;
+            flatFwd.y = 0f;
+        }
+        float yRotation = flatFwd.sqrMagnitude > 0.0001f
+            ? Mathf.Atan2(flatFwd.x, flatFwd.z) * Mathf.Rad2Deg
+            : camT.eulerAngles.y;
         mapRect.localEulerAngles = new Vector3(0f, 0f, yRotation);
+
+        // Mostrar brújula hacia la Zona Segura cuando ya se pueden escapar
+        if (layerBadgeText != null)
+        {
+            if (MissionManager.Instance != null && MissionManager.Instance.canEscapeToStart
+                && generator.TryGetStartRoomGridCenter(out int sx, out int sz))
+            {
+                Vector3 startWorld = new Vector3(sx * generator.cellSize, 0f, sz * generator.cellSize);
+                float distToStart = Vector3.Distance(playerPos, startWorld);
+                layerBadgeText.text = $"CAPA {currentActiveLayer + 1} · INICIO {Mathf.RoundToInt(distToStart)}m";
+            }
+            else
+            {
+                string baseLabel = $"CAPA {currentActiveLayer + 1}";
+                if (layerBadgeText.text != baseLabel) layerBadgeText.text = baseLabel;
+            }
+        }
 
         // Fog of War: Solo revelar cuando el jugador cambia de celda o de capa
         int cellX = Mathf.RoundToInt(gridX);
@@ -281,7 +312,9 @@ public class MinimapUI : MonoBehaviour
                 if (cType == ProceduralLevelGenerator.CellType.Wall)
                     pixelColor = new Color(0.2f, 0.2f, 0.2f, 1f);
                 else if (cType == ProceduralLevelGenerator.CellType.Floor)
-                    pixelColor = new Color(0.8f, 0.8f, 0.8f, 0.85f);
+                    pixelColor = generator.IsCellInSafeRoom(x, z, currentActiveLayer)
+                        ? new Color(0.18f, 0.88f, 0.72f, 0.95f) // Dominio completo del cuarto seguro
+                        : new Color(0.8f, 0.8f, 0.8f, 0.85f);
                 else if (cType == ProceduralLevelGenerator.CellType.Door)
                     pixelColor = new Color(0.2f, 0.85f, 0.2f, 1f);
                 else if (cType == ProceduralLevelGenerator.CellType.Bridge)

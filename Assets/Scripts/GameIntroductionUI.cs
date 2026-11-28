@@ -86,9 +86,9 @@ public class GameIntroductionUI : MonoBehaviour
         RectTransform card = OptionsMenuUI.CreateRect("Guía de juego", backdrop, Vector2.zero, new Vector2(810, 490));
         card.gameObject.AddComponent<Image>().color = new Color(0.075f, 0.085f, 0.105f);
         OptionsMenuUI.CreateText(card, "Título", "ANTES DE ENTRAR AL LABERINTO", new Vector2(0, 205), new Vector2(750, 38), 27, TextAnchor.MiddleCenter);
-        OptionsMenuUI.CreateText(card, "Objetivo", "Reúne todos los keynotes de cada nivel para avanzar y escapar.",
+        OptionsMenuUI.CreateText(card, "Objetivo", "Reúne todos los paneles de cada nivel para avanzar y escapar.",
             new Vector2(0, 162), new Vector2(750, 36), 19, TextAnchor.MiddleCenter);
-        AddRow(card, "01  EXPLORA", "WASD: moverte · Shift: correr · F: linterna · M: mapa\nAcércate a un keynote, míralo y pulsa E para recogerlo.", 104);
+        AddRow(card, "01  EXPLORA", "WASD: moverte · Shift: correr · F: linterna · M: mapa 3D\nAcércate a un panel, míralo y pulsa E para recogerlo.", 104);
         AddRow(card, "02  CONTROLA LA ANSIEDAD", "Las entidades aparecen desde el nivel 1. Mirarlas mucho tiempo o salir\nrápido de su habitación aumenta la ansiedad. En estado crítico te persiguen.", 24);
         AddRow(card, "03  INVIERTE LA PERSECUCIÓN", "Busca una pastilla y pulsa E: te calma y activa poder temporal (Q o 1-3 cambia modo).\nLas entidades huyen; acércate y pulsa E o lánzales proyectiles para neutralizarlas.", -56);
         AddRow(card, "04  PRUEBA LOS LANZAMIENTOS", "Clic derecho: ver la trayectoria · Clic izquierdo / G: lanzar\nT: anticipar un blanco móvil · Esc: pausa, ayuda y sensibilidad.", -136);

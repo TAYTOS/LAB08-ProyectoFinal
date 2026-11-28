@@ -70,6 +70,21 @@ public class BallisticProjectile : MonoBehaviour
                 break;
             }
             transform.position = next; Velocity = nextVelocity; FlightTime += dt;
+            // Detectar impacto directo contra entidades espectrales/flotantes con collider trigger (capa 8)
+            Collider[] triggerHits = Physics.OverlapSphere(next, model.radius + 0.25f, 1 << 8, QueryTriggerInteraction.Collide);
+            for (int ti = 0; ti < triggerHits.Length; ti++)
+            {
+                EnemyHealth trigHealth = triggerHits[ti].GetComponentInParent<EnemyHealth>();
+                if (trigHealth != null && !trigHealth.IsDead)
+                {
+                    RaycastHit synthHit = new RaycastHit();
+                    synthHit.point = next;
+                    trigHealth.TakeDamage(PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsEmpowered ? PlayerPowerState.Instance.CurrentDamage : 15f, next);
+                    Impact(synthHit);
+                    break;
+                }
+            }
+            if (!IsFlying) break;
             accumulator -= dt;
             if (FlightTime >= model.lifetime - 0.000001f) { Cancel(); break; }
         }
@@ -127,7 +142,7 @@ public class BallisticProjectile : MonoBehaviour
         // Si la pastilla está activa, infligir daño residual en área a enemigos cercanos (sin duplicar por múltiples colliders)
         if (empowered && radiusOfDanger > 0.5f)
         {
-            Collider[] colliders = Physics.OverlapSphere(hit.point, radiusOfDanger, ~((1 << 2) | (1 << 9)));
+            Collider[] colliders = Physics.OverlapSphere(hit.point, radiusOfDanger, ~((1 << 2) | (1 << 9)), QueryTriggerInteraction.Collide);
             var damagedEnemies = new System.Collections.Generic.HashSet<EnemyHealth>();
             if (directHealth != null) damagedEnemies.Add(directHealth);
             foreach (var col in colliders)

@@ -73,8 +73,22 @@ public class ManiquiLuminoso : MonoBehaviour
     private Renderer[] renderers;
     private bool inicializado;
 
+    [Header("Escala del Maniquí")]
+    [Tooltip("Multiplicador aplicado sobre la escala original del prefab para ajustar su tamaño en escena.")]
+    [Range(0.2f, 1.5f)] public float escalaVisual = 0.6f;
+
+    private Vector3 escalaBasePrefab;
+    private bool escalaBaseCapturada = false;
+
     void Awake()
     {
+        if (!escalaBaseCapturada)
+        {
+            escalaBasePrefab = transform.localScale;
+            escalaBaseCapturada = true;
+        }
+        transform.localScale = escalaBasePrefab * escalaVisual;
+
         EliminarCamarasHijas();
         EnsureComponents();
     }
@@ -157,7 +171,7 @@ public class ManiquiLuminoso : MonoBehaviour
         {
             EnemyHealth health = gameObject.AddComponent<EnemyHealth>();
             health.maxHealth = 100f;
-            health.alturaBarra = 2.1f;
+            health.alturaBarra = 1.45f;
         }
 
         // Cargar materiales por defecto si no están asignados en el inspector

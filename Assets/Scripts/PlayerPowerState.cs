@@ -2,6 +2,13 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using System;
 
+public enum PillType
+{
+    Meditacion,   // Reduce ansiedad 75% y protege subida de ansiedad en 95% durante su duración
+    Poder,        // Reduce ansiedad 50% y habilita los disparos / modo empoderado
+    Relajacion    // Reduce ansiedad 50% y elimina todas las fobias presuntivas
+}
+
 public enum PillPowerMode
 {
     Ligero,       // 25 de daño por impacto, mayor duración (25s) y velocidad
@@ -34,7 +41,10 @@ public class PlayerPowerState : MonoBehaviour
 
     public int DefeatedEntities { get; private set; }
     public float RemainingTime => Mathf.Max(0f, powerEndsAt - Time.time);
+    public float MeditationRemainingTime => Mathf.Max(0f, meditationEndsAt - Time.time);
     public bool IsEmpowered => isActiveAndEnabled && RemainingTime > 0f && anxiety != null && !anxiety.isDead;
+    public bool CanShoot => IsEmpowered;
+    public bool IsMeditationProtected => isActiveAndEnabled && MeditationRemainingTime > 0f && anxiety != null && !anxiety.isDead;
     public string LastMessage { get; private set; }
 
     public float CurrentDamage
@@ -94,6 +104,7 @@ public class PlayerPowerState : MonoBehaviour
     }
 
     private float powerEndsAt;
+    private float meditationEndsAt;
     private AnxietyManager anxiety;
 
     void Awake() { anxiety = GetComponent<AnxietyManager>(); }
@@ -115,13 +126,43 @@ public class PlayerPowerState : MonoBehaviour
 
     public void Activate(float customDuration = -1f)
     {
+        ActivatePill(PillType.Poder, customDuration);
+    }
+
+    public void ActivatePill(PillType pillType, float customDuration = -1f)
+    {
         if (anxiety == null) anxiety = GetComponent<AnxietyManager>();
         if (anxiety == null || anxiety.isDead) return;
 
         float duracionEfectiva = customDuration > 0f ? customDuration : CurrentDuration;
-        powerEndsAt = Time.time + Mathf.Max(0.1f, duracionEfectiva);
-        anxiety.Calm(anxiety.maxAnxiety);
-        LastMessage = $"¡Pastilla activa ({currentPowerMode})! Daño: {CurrentDamage} HP. Acércate con E o dispara para atacar.";
+
+        switch (pillType)
+        {
+            case PillType.Meditacion:
+                anxiety.Calm(anxiety.maxAnxiety * 0.75f);
+                meditationEndsAt = Time.time + Mathf.Max(5f, duracionEfectiva);
+                LastMessage = $"Pastilla de Meditación: -75% ansiedad y 95% protección ({duracionEfectiva:0}s).";
+                if (AnxietyUI.Instance != null)
+                    AnxietyUI.Instance.MostrarNotificacionTrauma("PASTILLA DE MEDITACIÓN: -75% Ansiedad · 95% Protección", new Color(0.25f, 0.9f, 1f));
+                break;
+
+            case PillType.Relajacion:
+                anxiety.Calm(anxiety.maxAnxiety * 0.50f);
+                anxiety.ClearPresumptiveTraumas();
+                LastMessage = "Pastilla de Relajación: -50% ansiedad y fobias presuntivas eliminadas.";
+                if (AnxietyUI.Instance != null)
+                    AnxietyUI.Instance.MostrarNotificacionTrauma("PASTILLA DE RELAJACIÓN: -50% Ansiedad · Fobias presuntivas curadas", new Color(0.95f, 0.85f, 0.35f));
+                break;
+
+            case PillType.Poder:
+            default:
+                anxiety.Calm(anxiety.maxAnxiety * 0.50f);
+                powerEndsAt = Time.time + Mathf.Max(0.1f, duracionEfectiva);
+                LastMessage = $"¡Pastilla de Poder ({currentPowerMode})! -50% ansiedad y disparos habilitados ({duracionEfectiva:0}s).";
+                if (AnxietyUI.Instance != null)
+                    AnxietyUI.Instance.MostrarNotificacionTrauma($"PASTILLA DE PODER: -50% Ansiedad · Disparos habilitados ({duracionEfectiva:0}s)", new Color(0.25f, 1f, 0.55f));
+                break;
+        }
     }
 
     public void RegisterDefeat()

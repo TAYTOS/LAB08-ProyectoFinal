@@ -318,7 +318,7 @@ public class AnxietyUI : MonoBehaviour
                 {
                     lastKeynotesCollected = missionManager.collectedKeynotes;
                     lastKeynotesTotal = missionManager.totalKeynotes;
-                    textoConteoKeynotes.text = $"Keynotes: {lastKeynotesCollected} / {lastKeynotesTotal}";
+                    textoConteoKeynotes.text = $"Paneles: {lastKeynotesCollected} / {lastKeynotesTotal}";
                 }
             }
         }

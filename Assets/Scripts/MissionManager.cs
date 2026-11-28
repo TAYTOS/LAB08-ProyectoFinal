@@ -57,7 +57,7 @@ public class MissionManager : MonoBehaviour
         }
         canEscapeToStart = false;
         collectedKeynotes = 0;
-        currentMissionText = "MISIÓN: Explora el nivel y recolecta las keynotes.";
+        currentMissionText = "MISIÓN: Explora el nivel y recolecta los paneles.";
         currentMissionColor = Color.white;
         isMissionUIActive = true;
     }
@@ -164,12 +164,22 @@ public class MissionManager : MonoBehaviour
         if (collectedKeynotes >= totalKeynotes && totalKeynotes > 0)
         {
             canEscapeToStart = true;
-            currentMissionText = "MISIÓN: ¡Todas las keynotes recolectadas! Regresa a la Zona de Inicio para escapar.";
+            currentMissionText = "MISIÓN: ¡Todos los paneles recolectados! Regresa a la Zona Segura y mantente tranquilo 3 s para escapar.";
             currentMissionColor = new Color(0.2f, 1f, 0.2f); // Verde brillante
             isMissionUIActive = true;
-            highlightInfo = "<color=#33FF55>¡TODAS LAS NOTAS REUNIDAS! Regresa al inicio para escapar.</color>";
+            highlightInfo = "<color=#33FF55>¡TODOS LOS PANELES REUNIDOS! Quédate tranquilo 3s en la Zona Segura para escapar.</color>";
             accentColor = new Color(0.2f, 1f, 0.2f);
             StopAllCoroutines();
+        }
+
+        // Programar un evento del mundo (Gravedad, Terremoto o Aparición de Entidades) al utilizar el panel
+        if (WorldEventsManager.Instance != null)
+        {
+            WorldEventsManager.Instance.TriggerRandomPanelEvent();
+        }
+        else if (GravityEventManager.Instance != null)
+        {
+            GravityEventManager.Instance.StartGravityEvent((GravityEventType)Random.Range(0, 5));
         }
 
         // Mostrar cuadro de diálogo compacto, estilizado y no invasivo

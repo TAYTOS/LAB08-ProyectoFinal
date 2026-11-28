@@ -47,17 +47,29 @@ public class EnemyHealth : MonoBehaviour
         CacheRenderersAndColors();
     }
 
+    private Coroutine knockbackCoroutine;
+    private Vector3 initialScale = Vector3.one;
+    private bool initialScaleCaptured = false;
+
     void Start()
     {
+        if (!initialScaleCaptured)
+        {
+            initialScale = transform.localScale;
+            initialScaleCaptured = true;
+        }
         if (mostrarBarraDeVida)
         {
             CrearBarraDeVidaMundo();
         }
         ActualizarBarraDeVida();
+        if (healthBarCanvasObj != null && currentHealth >= maxHealth)
+            healthBarCanvasObj.SetActive(false);
     }
 
     void OnEnable()
     {
+        if (initialScaleCaptured) transform.localScale = initialScale;
         ResetHealth();
     }
 
@@ -98,6 +110,9 @@ public class EnemyHealth : MonoBehaviour
         isDead = false;
         RestaurarColoresOriginales();
         ActualizarBarraDeVida();
+        // Ocultar la barra de vida mientras no haya recibido daño
+        if (healthBarCanvasObj != null)
+            healthBarCanvasObj.SetActive(false);
     }
 
     void CacheRenderersAndColors()
@@ -135,12 +150,21 @@ public class EnemyHealth : MonoBehaviour
         OnHealthChanged?.Invoke(currentHealth, maxHealth);
 
         ActualizarBarraDeVida();
+        // Mostrar barra de vida solo tras recibir daño
+        if (mostrarBarraDeVida && healthBarCanvasObj != null && currentHealth > 0f)
+            healthBarCanvasObj.SetActive(true);
 
-        // Feedback de flash rojo
+        // Feedback de flash rojo y retroceso al recibir daño
         if (gameObject.activeInHierarchy)
         {
             if (flashCoroutine != null) StopCoroutine(flashCoroutine);
             flashCoroutine = StartCoroutine(RutinaFlashDanio());
+
+            if (currentHealth > 0f)
+            {
+                if (knockbackCoroutine != null) StopCoroutine(knockbackCoroutine);
+                knockbackCoroutine = StartCoroutine(RutinaRetroceso(hitPoint, 1.4f, 0.16f));
+            }
         }
 
         // Crear número de daño flotante
@@ -154,7 +178,7 @@ public class EnemyHealth : MonoBehaviour
 
         if (currentHealth <= 0f)
         {
-            Die();
+            Die(hitPoint);
         }
     }
 
@@ -164,9 +188,11 @@ public class EnemyHealth : MonoBehaviour
         currentHealth = Mathf.Min(maxHealth, currentHealth + amount);
         OnHealthChanged?.Invoke(currentHealth, maxHealth);
         ActualizarBarraDeVida();
+        if (healthBarCanvasObj != null && currentHealth >= maxHealth)
+            healthBarCanvasObj.SetActive(false);
     }
 
-    void Die()
+    void Die(Vector3 hitPoint = default)
     {
         if (isDead) return;
         isDead = true;
@@ -181,6 +207,80 @@ public class EnemyHealth : MonoBehaviour
         if (healthBarCanvasObj != null)
             healthBarCanvasObj.SetActive(false);
 
+        if (gameObject.activeInHierarchy)
+        {
+            StartCoroutine(RutinaMuerteYDespawn(hitPoint));
+            return;
+        }
+
+        FinalizarDespawn();
+    }
+
+    IEnumerator RutinaRetroceso(Vector3 hitPoint, float distance, float duration)
+    {
+        Vector3 awayDir = CalcularDireccionRetroceso(hitPoint);
+        UnityEngine.AI.NavMeshAgent nav = GetComponent<UnityEngine.AI.NavMeshAgent>();
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            float dt = Time.deltaTime;
+            elapsed += dt;
+            float speed = (distance / Mathf.Max(0.01f, duration)) * (1f - elapsed / duration);
+            Vector3 step = awayDir * (speed * dt);
+            if (nav != null && nav.enabled && nav.isOnNavMesh)
+            {
+                step.y = 0f;
+                nav.Move(step);
+            }
+            else
+            {
+                transform.position += step;
+            }
+            yield return null;
+        }
+        knockbackCoroutine = null;
+    }
+
+    IEnumerator RutinaMuerteYDespawn(Vector3 hitPoint)
+    {
+        Vector3 awayDir = CalcularDireccionRetroceso(hitPoint);
+        Vector3 startScale = transform.localScale;
+        UnityEngine.AI.NavMeshAgent nav = GetComponent<UnityEngine.AI.NavMeshAgent>();
+        float duration = 0.22f;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            float dt = Time.deltaTime;
+            elapsed += dt;
+            float t = Mathf.Clamp01(elapsed / duration);
+            Vector3 step = awayDir * (4.5f * (1f - t) * dt);
+            if (nav != null && nav.enabled && nav.isOnNavMesh)
+            {
+                step.y = 0f;
+                nav.Move(step);
+            }
+            else
+            {
+                transform.position += step;
+            }
+            transform.localScale = Vector3.Lerp(startScale, startScale * 0.15f, t);
+            yield return null;
+        }
+        FinalizarDespawn();
+    }
+
+    Vector3 CalcularDireccionRetroceso(Vector3 hitPoint)
+    {
+        Vector3 source = hitPoint != default
+            ? hitPoint
+            : (SimplePlayerController.Instance != null ? SimplePlayerController.Instance.transform.position : transform.position - transform.forward);
+        Vector3 dir = transform.position - source;
+        if (dir.sqrMagnitude < 0.001f) dir = -transform.forward;
+        return dir.normalized;
+    }
+
+    void FinalizarDespawn()
+    {
         // Notificar al controlador correspondiente para despawn / animación
         EnemyAIController ai = GetComponent<EnemyAIController>();
         if (ai != null)
@@ -196,13 +296,13 @@ public class EnemyHealth : MonoBehaviour
             return;
         }
 
-        if (EntityManager.Instance != null)
+        if (EntityManager.Instance != null && EntityManager.Instance.activeEntities.Contains(gameObject))
         {
             EntityManager.Instance.DespawnEntity(gameObject);
         }
         else
         {
-            gameObject.SetActive(false);
+            Destroy(gameObject);
         }
     }
 

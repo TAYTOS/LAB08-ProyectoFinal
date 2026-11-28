@@ -82,6 +82,9 @@ public class EntityManager : MonoBehaviour
         if (health == null) health = entity.AddComponent<EnemyHealth>();
         if (esCienpies) health.mostrarBarraDeVida = false;
         health.ResetHealth();
+        EntityGravityOrientation gravityComp = entity.GetComponent<EntityGravityOrientation>();
+        if (gravityComp == null) gravityComp = entity.AddComponent<EntityGravityOrientation>();
+
         if (esCienpies)
         {
             EnemyAIController oldController = entity.GetComponent<EnemyAIController>();
@@ -89,11 +92,12 @@ public class EntityManager : MonoBehaviour
             entity.SetActive(true);
             NavMeshAgent nav = entity.GetComponent<NavMeshAgent>();
             if (nav != null && nav.enabled) nav.Warp(spawn);
+            gravityComp.ConfigureForEntity(homeRoom);
             RegisterEntity(entity, false);
             return entity;
         }
 
-        MonoBehaviour maniqui = entity.GetComponent("ManiquiLuminoso") as MonoBehaviour;
+        ManiquiLuminoso maniqui = entity.GetComponent<ManiquiLuminoso>();
         if (maniqui != null)
         {
             EnemyAIController oldController = entity.GetComponent<EnemyAIController>();
@@ -102,7 +106,8 @@ public class EntityManager : MonoBehaviour
             NavMeshAgent nav = entity.GetComponent<NavMeshAgent>();
             if (nav != null && nav.enabled) nav.Warp(spawn);
             GameObject goPlayer = GameObject.FindGameObjectWithTag("Player");
-            maniqui.SendMessage("Initialize", new object[] { homeRoom, goPlayer != null ? goPlayer.transform : null, confinedToRoom }, SendMessageOptions.DontRequireReceiver);
+            maniqui.Initialize(homeRoom, goPlayer != null ? goPlayer.transform : null, confinedToRoom);
+            gravityComp.ConfigureForEntity(homeRoom);
             RegisterEntity(entity, true);
             return entity;
         }
@@ -113,6 +118,7 @@ public class EntityManager : MonoBehaviour
         NavMeshAgent navigation = entity.GetComponent<NavMeshAgent>();
         if (navigation != null && navigation.enabled) navigation.Warp(spawn);
         GameObject player = GameObject.FindGameObjectWithTag("Player");
+        gravityComp.ConfigureForEntity(homeRoom);
         controller.Initialize(homeRoom, player != null ? player.transform : null, confinedToRoom);
         RegisterEntity(entity, true);
         return entity;

@@ -1,0 +1,384 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// ENTIDAD ESENCIAL: Hada Madrina.
+/// - Esfera pequeña de luz que aumenta la recuperación de ansiedad del jugador.
+/// - Se genera en grupos de 5 a 8 en Habitaciones Seguras.
+/// - Algoritmo de Flocking 3D: se buscan entre sí y consideran al jugador como un miembro más de la manada.
+/// - Tiene su propio sistema de ansiedad (solo se activa con entidades hostiles); al llegar al punto crítico desaparece (muere).
+/// - Emite más luz cuantas más hadas haya juntas.
+/// - Si se juntan 25+ hadas en un radio de 5 metros alrededor del jugador, lo vuelven invulnerable a los efectos de la ansiedad mientras permanezca en ese radio.
+/// </summary>
+public class HadaMadrina : MonoBehaviour
+{
+    public const string TipoEntidad = "ESENCIAL";
+    public static readonly List<HadaMadrina> ActiveHadas = new List<HadaMadrina>();
+
+    [Header("Flocking 3D (Jugador = miembro de la manada)")]
+    public float maxSpeed = 4.2f;
+    public float maxSteerForce = 6.5f;
+    public float neighborRadius = 7.5f;
+    public float separationRadius = 1.3f;
+    public float playerFlockRadius = 14f;
+    public float separationWeight = 1.8f;
+    public float alignmentWeight = 1.1f;
+    public float cohesionWeight = 1.35f;
+    public float playerCohesionWeight = 1.55f;
+
+    [Header("Sistema Propio de Ansiedad (Solo con Hostiles)")]
+    public float maxFairyAnxiety = 100f;
+    public float fairyAnxiety = 0f;
+    public float hostileDetectionRadius = 7.5f;
+    public float hostileAnxietyRate = 24f;
+    public float calmRecoveryRate = 8f;
+
+    [Header("Iluminación Escalable por Conjunto")]
+    public float baseLightIntensity = 1.2f;
+    public float bonusIntensityPerFairy = 0.25f;
+    public float maxLightIntensity = 6.5f;
+    public float baseLightRange = 3.5f;
+
+    public Vector3 Velocity { get; private set; }
+    public int NearbyGroupCount { get; private set; }
+
+    private Light fairyLight;
+    private Renderer fairyRenderer;
+    private Material fairyMaterial;
+    private float nextAnxietyTick;
+    private float visibilityTimer;
+    private bool isRandomlyVisible = true;
+    private Vector3 lastPlayerPos;
+    private Vector3 estimatedPlayerVel;
+
+    // Estado global del buff de 25 hadas en un radio de 5 metros alrededor del jugador
+    public static int PlayerNearbyFairyCount { get; private set; }
+    public static bool IsPlayerInvulnerableToAnxiety => PlayerNearbyFairyCount >= 25;
+    public static float PlayerRecoveryBonusPerSecond => Mathf.Min(18f, PlayerNearbyFairyCount * 1.4f);
+
+    private static int lastGlobalEvalFrame = -1;
+
+    public static void UpdateGlobalPlayerFairyBuff()
+    {
+        if (Time.frameCount == lastGlobalEvalFrame) return;
+        lastGlobalEvalFrame = Time.frameCount;
+
+        PlayerNearbyFairyCount = 0;
+        if (SimplePlayerController.Instance == null || ActiveHadas.Count == 0) return;
+
+        Vector3 pPos = SimplePlayerController.Instance.transform.position;
+        const float radiusSq = 25f; // 5m * 5m
+        for (int i = ActiveHadas.Count - 1; i >= 0; i--)
+        {
+            HadaMadrina h = ActiveHadas[i];
+            if (h == null) { ActiveHadas.RemoveAt(i); continue; }
+            if ((h.transform.position - pPos).sqrMagnitude <= radiusSq)
+            {
+                PlayerNearbyFairyCount++;
+            }
+        }
+    }
+
+    public static void SpawnGroupInRoom(Vector3 center, float floorY, float roomHeight, Transform parent, int minCount = 5, int maxCount = 8)
+    {
+        int count = Random.Range(minCount, maxCount + 1);
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 offset = new Vector3(
+                Random.Range(-1.8f, 1.8f),
+                Random.Range(1.0f, Mathf.Max(1.4f, roomHeight - 1.0f)),
+                Random.Range(-1.8f, 1.8f));
+            Create(new Vector3(center.x + offset.x, floorY + offset.y, center.z + offset.z), parent);
+        }
+    }
+
+    public static HadaMadrina Create(Vector3 position, Transform parent = null)
+    {
+        GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        sphere.name = "HadaMadrina_Esencial";
+        sphere.layer = 8;
+        SphereCollider sc = sphere.GetComponent<SphereCollider>();
+        if (sc != null)
+        {
+            sc.isTrigger = true;
+            sc.radius = 1.1f; // Facilita impactar la esfera pequeña
+        }
+        sphere.transform.SetParent(parent, false);
+        sphere.transform.position = position;
+        sphere.transform.localScale = Vector3.one * 0.24f;
+
+        EnemyHealth eh = sphere.AddComponent<EnemyHealth>();
+        eh.maxHealth = 1f;
+        eh.alturaBarra = 0.6f;
+
+        HadaMadrina hada = sphere.AddComponent<HadaMadrina>();
+        hada.InitializeVisuals();
+        return hada;
+    }
+
+    void InitializeVisuals()
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+        fairyMaterial = new Material(shader);
+        Color glow = new Color(0.85f, 0.96f, 1f, 1f);
+        if (fairyMaterial.HasProperty("_BaseColor")) fairyMaterial.SetColor("_BaseColor", glow);
+        if (fairyMaterial.HasProperty("_Color")) fairyMaterial.color = glow;
+        fairyRenderer = GetComponent<Renderer>();
+        if (fairyRenderer != null) fairyRenderer.sharedMaterial = fairyMaterial;
+
+        fairyLight = gameObject.AddComponent<Light>();
+        fairyLight.type = LightType.Point;
+        fairyLight.shadows = LightShadows.None;
+        fairyLight.color = new Color(0.75f, 0.95f, 1f);
+        fairyLight.intensity = baseLightIntensity;
+        fairyLight.range = baseLightRange;
+
+        Velocity = Random.onUnitSphere * (maxSpeed * 0.4f);
+        isRandomlyVisible = Random.value < 0.65f;
+        visibilityTimer = Random.Range(2.5f, 6f);
+        if (fairyRenderer != null) fairyRenderer.enabled = isRandomlyVisible;
+    }
+
+    void OnEnable()
+    {
+        if (!ActiveHadas.Contains(this)) ActiveHadas.Add(this);
+    }
+
+    void OnDisable()
+    {
+        ActiveHadas.Remove(this);
+    }
+
+    void OnDestroy()
+    {
+        ActiveHadas.Remove(this);
+        if (fairyMaterial != null) Destroy(fairyMaterial);
+    }
+
+    void Update()
+    {
+        if (Time.timeScale <= 0f) return;
+
+        UpdateGlobalPlayerFairyBuff();
+
+        // 1. Sistema propio de ansiedad (solo activado por entidades hostiles)
+        if (Time.time >= nextAnxietyTick)
+        {
+            nextAnxietyTick = Time.time + 0.25f;
+            UpdateFairyAnxiety(0.25f);
+            if (fairyAnxiety >= maxFairyAnxiety)
+            {
+                // Al llegar a ansiedad crítica, el hada desaparece (muere)
+                Destroy(gameObject);
+                return;
+            }
+        }
+
+        // 2. Algoritmo de Flocking 3D (otras hadas + jugador como uno más de la manada)
+        StepFlocking(Mathf.Min(Time.deltaTime, 0.05f));
+
+        // 3. Visibilidad aleatoria por unos cuantos segundos (siempre visible si hay buff activo de 25+)
+        visibilityTimer -= Time.deltaTime;
+        if (visibilityTimer <= 0f)
+        {
+            isRandomlyVisible = !isRandomlyVisible;
+            visibilityTimer = isRandomlyVisible ? Random.Range(3f, 6.5f) : Random.Range(2f, 4.5f);
+        }
+        bool showVisual = isRandomlyVisible || PlayerNearbyFairyCount >= 25;
+        if (fairyRenderer != null && fairyRenderer.enabled != showVisual)
+        {
+            fairyRenderer.enabled = showVisual;
+        }
+
+        // 4. Emitir más luz dependiendo de cuántas estén en conjunto
+        UpdateGroupLuminosity(showVisual);
+    }
+
+    void UpdateFairyAnxiety(float dt)
+    {
+        bool hostileNear = false;
+        if (EntityManager.Instance != null)
+        {
+            float rSq = hostileDetectionRadius * hostileDetectionRadius;
+            var entities = EntityManager.Instance.activeEntities;
+            for (int i = 0; i < entities.Count; i++)
+            {
+                GameObject e = entities[i];
+                if (e != null && e.activeInHierarchy && EntityManager.Instance.IsHostileEntity(e))
+                {
+                    if ((e.transform.position - transform.position).sqrMagnitude <= rSq)
+                    {
+                        hostileNear = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (hostileNear)
+            fairyAnxiety = Mathf.Min(maxFairyAnxiety, fairyAnxiety + hostileAnxietyRate * dt);
+        else
+            fairyAnxiety = Mathf.Max(0f, fairyAnxiety - calmRecoveryRate * dt);
+    }
+
+    void StepFlocking(float dt)
+    {
+        Vector3 pos = transform.position;
+        Vector3 sepSum = Vector3.zero;
+        Vector3 alignSum = Vector3.zero;
+        Vector3 cohSum = Vector3.zero;
+        int neighbors = 0;
+        int groupIn5m = 1; // Incluye esta misma hada
+
+        float neighRadSq = neighborRadius * neighborRadius;
+        float sepRadSq = separationRadius * separationRadius;
+        const float groupRadSq = 25f;
+
+        for (int i = 0; i < ActiveHadas.Count; i++)
+        {
+            HadaMadrina other = ActiveHadas[i];
+            if (other == null || other == this) continue;
+
+            Vector3 diff = pos - other.transform.position;
+            float dSq = diff.sqrMagnitude;
+            if (dSq <= groupRadSq) groupIn5m++;
+
+            if (dSq < neighRadSq && dSq > 0.0001f)
+            {
+                neighbors++;
+                alignSum += other.Velocity;
+                cohSum += other.transform.position;
+
+                if (dSq < sepRadSq)
+                {
+                    float d = Mathf.Sqrt(dSq);
+                    sepSum += (diff / d) * (1f - d / separationRadius);
+                }
+            }
+        }
+        NearbyGroupCount = groupIn5m;
+
+        // Considerar al jugador como UN miembro más de la manada (solo si está dentro de neighborRadius y con línea de visión)
+        if (SimplePlayerController.Instance != null)
+        {
+            Vector3 playerTarget = SimplePlayerController.Instance.transform.position + SimplePlayerController.Instance.CurrentUpDirection * 0.9f;
+            if (dt > 0.0001f)
+            {
+                estimatedPlayerVel = Vector3.Lerp(estimatedPlayerVel, (playerTarget - lastPlayerPos) / dt, dt * 6f);
+            }
+            lastPlayerPos = playerTarget;
+
+            Vector3 diffPlayer = pos - playerTarget;
+            float pDistSq = diffPlayer.sqrMagnitude;
+            if (pDistSq < neighRadSq && pDistSq > 0.01f)
+            {
+                // Solo incluir al jugador en la manada si no hay una pared bloqueando la vista
+                bool blockedByWall = Physics.Linecast(pos, playerTarget, out RaycastHit losHit, ~0, QueryTriggerInteraction.Ignore)
+                    && !losHit.transform.CompareTag("Player");
+                if (!blockedByWall)
+                {
+                    neighbors++;
+                    alignSum += estimatedPlayerVel;
+                    cohSum += playerTarget;
+
+                    float pDist = Mathf.Sqrt(pDistSq);
+                    if (pDist < 2.2f)
+                    {
+                        sepSum += (diffPlayer / pDist) * (1f - pDist / 2.2f) * 1.4f;
+                    }
+                }
+            }
+        }
+
+        Vector3 steer = Vector3.zero;
+        if (neighbors > 0)
+        {
+            if (sepSum.sqrMagnitude > 0.0001f)
+                steer += (sepSum.normalized * maxSpeed - Velocity) * separationWeight;
+
+            Vector3 avgVel = alignSum / neighbors;
+            if (avgVel.sqrMagnitude > 0.0001f)
+                steer += (avgVel.normalized * maxSpeed - Velocity) * alignmentWeight;
+
+            Vector3 center = cohSum / neighbors;
+            Vector3 toCenter = center - pos;
+            if (toCenter.sqrMagnitude > 0.01f)
+                steer += (toCenter.normalized * maxSpeed - Velocity) * cohesionWeight;
+        }
+        else if (ActiveHadas.Count > 1)
+        {
+            // Si está aislada, busca suavemente al hada más cercana
+            HadaMadrina closest = null;
+            float best = float.MaxValue;
+            for (int i = 0; i < ActiveHadas.Count; i++)
+            {
+                HadaMadrina other = ActiveHadas[i];
+                if (other == null || other == this) continue;
+                float dSq = (other.transform.position - pos).sqrMagnitude;
+                if (dSq < best) { best = dSq; closest = other; }
+            }
+            if (closest != null)
+            {
+                steer += ((closest.transform.position - pos).normalized * maxSpeed - Velocity) * 0.9f;
+            }
+        }
+
+        // Evitación suave de paredes/techos/suelos
+        if (Velocity.sqrMagnitude > 0.01f && Physics.SphereCast(pos, 0.22f, Velocity.normalized, out RaycastHit hit, 1.1f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.transform.CompareTag("Player") == false)
+            {
+                steer += hit.normal * (maxSteerForce * 1.8f);
+            }
+        }
+
+        // Flotación orgánica sutil
+        steer += new Vector3(
+            Mathf.Sin(Time.time * 2.1f + GetInstanceID() * 0.13f),
+            Mathf.Cos(Time.time * 2.7f + GetInstanceID() * 0.29f),
+            Mathf.Sin(Time.time * 1.9f + GetInstanceID() * 0.41f)) * 0.8f;
+
+        // Colisión real con paredes/techos/suelos (flota libremente sin gravedad pero no atraviesa muros)
+        steer = Vector3.ClampMagnitude(steer, maxSteerForce);
+        Velocity = Vector3.ClampMagnitude(Velocity + steer * dt, maxSpeed);
+        Vector3 step = Velocity * dt;
+        float stepDist = step.magnitude;
+        if (stepDist > 0.0001f && Physics.SphereCast(pos, 0.22f, step / stepDist, out RaycastHit wallHit, stepDist + 0.15f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (!wallHit.transform.CompareTag("Player"))
+            {
+                Velocity = Vector3.Reflect(Velocity, wallHit.normal) * 0.7f;
+                transform.position = pos + wallHit.normal * 0.06f;
+                return;
+            }
+        }
+        transform.position = pos + step;
+    }
+
+    void UpdateGroupLuminosity(bool isVisibleNow)
+    {
+        if (fairyLight == null) return;
+
+        // Optimización: encender la luz puntual solo si está visible y cerca del jugador
+        bool nearPlayer = isVisibleNow && (SimplePlayerController.Instance == null
+            || (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 400f);
+        fairyLight.enabled = nearPlayer;
+        if (!nearPlayer) return;
+
+        float targetIntensity = Mathf.Min(maxLightIntensity, baseLightIntensity + (NearbyGroupCount - 1) * bonusIntensityPerFairy);
+        float targetRange = baseLightRange + Mathf.Min(8f, (NearbyGroupCount - 1) * 0.35f);
+        fairyLight.intensity = Mathf.Lerp(fairyLight.intensity, targetIntensity, Time.deltaTime * 5f);
+        fairyLight.range = Mathf.Lerp(fairyLight.range, targetRange, Time.deltaTime * 5f);
+
+        // Si el hada está asustada por un hostil, su color se torna más tenue/violeta; si hay 25+ brilla dorado
+        if (fairyMaterial != null)
+        {
+            Color col = PlayerNearbyFairyCount >= 25
+                ? new Color(1f, 0.96f, 0.55f, 1f)
+                : Color.Lerp(new Color(0.75f, 0.95f, 1f, 1f), new Color(0.65f, 0.35f, 0.95f, 1f), fairyAnxiety / maxFairyAnxiety);
+            if (fairyMaterial.HasProperty("_BaseColor")) fairyMaterial.SetColor("_BaseColor", col);
+            if (fairyMaterial.HasProperty("_Color")) fairyMaterial.color = col;
+            fairyLight.color = col;
+        }
+    }
+}

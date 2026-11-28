@@ -27,6 +27,12 @@ public static class GameplayFeatureInstaller
         if (thrower == null) thrower = player.gameObject.AddComponent<PredictiveThrower>();
         thrower.showControls = false;
         if (player.GetComponent<GameplayStatusHUD>() == null) player.gameObject.AddComponent<GameplayStatusHUD>();
+        if (GravityEventManager.Instance == null && Object.FindFirstObjectByType<GravityEventManager>() == null)
+            player.gameObject.AddComponent<GravityEventManager>();
+        if (WorldEventsManager.Instance == null && Object.FindFirstObjectByType<WorldEventsManager>() == null)
+            player.gameObject.AddComponent<WorldEventsManager>();
+        if (Object.FindFirstObjectByType<RoomCubeMapUI>() == null)
+            player.gameObject.AddComponent<RoomCubeMapUI>();
         PauseMenu.EnsureController();
         if (PlayerPrefs.GetInt(GameIntroductionUI.SeenKey, 0) == 0 && player.GetComponent<FirstGameIntroduction>() == null)
             player.gameObject.AddComponent<FirstGameIntroduction>();

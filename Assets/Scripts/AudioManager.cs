@@ -4,11 +4,15 @@ public class AudioManager : MonoBehaviour
 {
     public static AudioManager Instancia;
 
-    [Header("Música de Fondo")]
+    [Header("Música de Fondo (Dinámica por Ansiedad)")]
     [Tooltip("Clip de audio para la música ambiental de fondo.")]
     public AudioClip musicaFondoClip;
+    [Range(0f, 0.3f)]
+    [Tooltip("Volumen muy bajo cuando el jugador está tranquilo.")]
+    public float volumenMinMusicaFondo = 0.05f;
     [Range(0f, 1f)]
-    public float volumenMusicaFondo = 0.5f;
+    [Tooltip("Volumen máximo de la música cuando la ansiedad llega al límite.")]
+    public float volumenMusicaFondo = 0.85f;
 
     [Header("Efecto de Latidos por Ansiedad")]
     [Tooltip("Clip de audio con los latidos del corazón del jugador.")]
@@ -54,12 +58,12 @@ public class AudioManager : MonoBehaviour
 
     void SetupAudioSources()
     {
-        // 1. Configurar AudioSource para la Música de Fondo
+        // 1. Configurar AudioSource para la Música de Fondo (empieza muy bajita)
         bgmSource = gameObject.AddComponent<AudioSource>();
         bgmSource.clip = musicaFondoClip;
         bgmSource.loop = true;
         bgmSource.playOnAwake = false;
-        bgmSource.volume = volumenMusicaFondo;
+        bgmSource.volume = volumenMinMusicaFondo;
 
         if (musicaFondoClip != null)
         {
@@ -101,10 +105,26 @@ public class AudioManager : MonoBehaviour
         if (anxietyManager == null)
         {
             anxietyManager = AnxietyManager.Instance;
-            if (anxietyManager == null) return;
+            if (anxietyManager == null)
+            {
+                if (bgmSource != null)
+                    bgmSource.volume = Mathf.Lerp(bgmSource.volume, volumenMinMusicaFondo, Time.deltaTime * 2f);
+                return;
+            }
         }
 
+        ActualizarMusicaPorAnsiedad();
         ActualizarLatidosPorAnsiedad();
+    }
+
+    void ActualizarMusicaPorAnsiedad()
+    {
+        if (bgmSource == null) return;
+        float maxAnx = anxietyManager.maxAnxiety > 0f ? anxietyManager.maxAnxiety : 100f;
+        float ratio = Mathf.Clamp01(anxietyManager.currentAnxiety / maxAnx);
+        float curva = Mathf.Pow(ratio, 1.35f); // Muy bajita en calma, sube progresivamente con la ansiedad
+        float targetVol = Mathf.Lerp(volumenMinMusicaFondo, Mathf.Max(volumenMinMusicaFondo, volumenMusicaFondo), curva);
+        bgmSource.volume = Mathf.Lerp(bgmSource.volume, targetVol, Time.deltaTime * 2.5f);
     }
 
     void ActualizarLatidosPorAnsiedad()

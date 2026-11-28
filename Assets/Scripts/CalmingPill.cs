@@ -3,6 +3,7 @@ using UnityEngine;
 public class CalmingPill : MonoBehaviour
 {
     public float duration = 0f;
+    public PillType pillType = PillType.Poder;
     public PillPowerMode pillPowerType = PillPowerMode.Estandar;
     public bool setPlayerPowerModeOnPickup = true;
     public bool IsConsumed { get; private set; }
@@ -20,20 +21,20 @@ public class CalmingPill : MonoBehaviour
     {
         if (IsConsumed || player == null) return false;
         IsConsumed = true;
-        if (setPlayerPowerModeOnPickup)
+        if (pillType == PillType.Poder && setPlayerPowerModeOnPickup)
         {
             player.SetPowerMode(pillPowerType);
         }
-        player.Activate(duration > 0f ? duration : player.CurrentDuration);
+        player.ActivatePill(pillType, duration > 0f ? duration : player.CurrentDuration);
         gameObject.SetActive(false);
         Destroy(gameObject);
         return true;
     }
 
-    public static CalmingPill Create(Vector3 position, Transform parent = null, PillPowerMode mode = PillPowerMode.Estandar)
+    public static CalmingPill Create(Vector3 position, Transform parent = null, PillPowerMode mode = PillPowerMode.Estandar, PillType type = PillType.Poder)
     {
         GameObject capsule = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        capsule.name = $"Pastilla calmante ({mode})";
+        capsule.name = $"Pastilla ({type})";
         capsule.layer = 10;
         capsule.transform.SetParent(parent);
         capsule.transform.position = position + Vector3.up * 0.7f;
@@ -42,19 +43,19 @@ public class CalmingPill : MonoBehaviour
 
         Color mainColor;
         Color emitColor;
-        switch (mode)
+        switch (type)
         {
-            case PillPowerMode.Ligero:
-                mainColor = new Color(0.2f, 0.9f, 1f);
-                emitColor = new Color(0.1f, 0.7f, 0.9f);
+            case PillType.Meditacion:
+                mainColor = new Color(0.2f, 0.88f, 1f); // Azul-cian
+                emitColor = new Color(0.1f, 0.65f, 0.9f);
                 break;
-            case PillPowerMode.Sobrecarga:
-                mainColor = new Color(0.95f, 0.3f, 1f);
-                emitColor = new Color(0.8f, 0.1f, 0.9f);
+            case PillType.Relajacion:
+                mainColor = new Color(1f, 0.85f, 0.28f); // Dorado cálido
+                emitColor = new Color(0.85f, 0.65f, 0.1f);
                 break;
-            case PillPowerMode.Estandar:
+            case PillType.Poder:
             default:
-                mainColor = new Color(0.15f, 1f, 0.55f);
+                mainColor = new Color(0.18f, 1f, 0.52f); // Verde energético
                 emitColor = new Color(0.08f, 0.8f, 0.3f);
                 break;
         }
@@ -67,6 +68,7 @@ public class CalmingPill : MonoBehaviour
         capsule.GetComponent<Renderer>().sharedMaterial = material;
 
         CalmingPill pill = capsule.AddComponent<CalmingPill>();
+        pill.pillType = type;
         pill.pillPowerType = mode;
         return pill;
     }

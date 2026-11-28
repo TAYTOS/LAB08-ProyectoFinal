@@ -48,8 +48,8 @@ public class GameplayStatusHUD : MonoBehaviour
         AddLayout(ControlsPanelRect.gameObject, 13, 7);
         status = AddText("Current state", ControlsPanelRect, 18, FontStyle.Bold);
         Text controls = AddText("Controls", ControlsPanelRect, 15, FontStyle.Normal);
-        controls.text = "E: interactuar / atacar con poder | Q / 1-3: modo pastillas | F: linterna | M: mapa\n" +
-            "Clic derecho: apuntar | Clic izquierdo / G: lanzar\n" +
+        controls.text = "E: interactuar / atacar | Q / 1-3: pastillas | F: linterna | M: mapa | Espacio en pared: escalar\n" +
+            "Clic derecho: apuntar | Clic izquierdo / G: lanzar | K / Shift+K: gravedad (Temp/Abs)\n" +
             "T: anticipar blanco | Esc: pausa, ayuda y opciones";
         feedback = AddText("Gameplay feedback", ControlsPanelRect, 15, FontStyle.Normal);
         feedback.color = new Color(0.8f, 0.9f, 0.86f);
@@ -134,7 +134,7 @@ public class GameplayStatusHUD : MonoBehaviour
             }
         }
 
-        string nextCounter = missions != null ? $"Keynotes: {missions.collectedKeynotes} / {missions.totalKeynotes}" : "Keynotes: 0 / 0";
+        string nextCounter = missions != null ? $"Paneles: {missions.collectedKeynotes} / {missions.totalKeynotes}" : "Paneles: 0 / 0";
         if (nextCounter != lastCounterText)
         {
             lastCounterText = nextCounter;
@@ -154,7 +154,57 @@ public class GameplayStatusHUD : MonoBehaviour
         string powerModeInfo = power != null ? $"[Poder: {power.currentPowerMode} ({power.CurrentDamage} Daño)]" : "";
         string nextStatus;
         Color nextStatusColor;
-        if (empowered)
+        if (missions != null && missions.canEscapeToStart && StartZoneEscapeTrigger.IsPlayerInside)
+        {
+            if (StartZoneEscapeTrigger.IsPlayerCalm)
+            {
+                float rem = Mathf.Max(0f, StartZoneEscapeTrigger.RequiredCalmSeconds - StartZoneEscapeTrigger.CalmTimer);
+                nextStatus = $"ZONA SEGURA · ESCAPANDO EN {rem:0.0} s (Mantente tranquilo)";
+                nextStatusColor = new Color(0.25f, 1f, 0.55f);
+            }
+            else
+            {
+                nextStatus = "ZONA SEGURA · Cálmate (< 25% ansiedad) 3 s para avanzar de nivel";
+                nextStatusColor = new Color(1f, 0.82f, 0.3f);
+            }
+        }
+        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsWarningActive)
+        {
+            string tipo = GravityEventManager.GetEventTypeName(GravityEventManager.Instance.PendingEventType);
+            nextStatus = $"¡{tipo} EN {GravityEventManager.Instance.WarningCountdown:0.0} s!";
+            nextStatusColor = new Color(0.6f, 0.82f, 1f);
+        }
+        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.QueuedMultipleRotations > 0)
+        {
+            nextStatus = $"GRAVEDAD MÚLTIPLE: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} · Próx. en {Mathf.CeilToInt(GravityEventManager.Instance.NextMultipleRotationIn)} s ({GravityEventManager.Instance.QueuedMultipleRotations} rest.)";
+            nextStatusColor = new Color(1f, 0.42f, 0.82f);
+        }
+        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsTemporalActive)
+        {
+            nextStatus = $"GRAVEDAD TEMPORAL: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} ({Mathf.CeilToInt(GravityEventManager.Instance.RemainingEventTime)} s)";
+            nextStatusColor = new Color(0.75f, 0.58f, 1f);
+        }
+        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsGravityAltered)
+        {
+            nextStatus = $"GRAVEDAD ABSOLUTA: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} (PERMANENTE)";
+            nextStatusColor = new Color(1f, 0.4f, 0.72f);
+        }
+        else if (HadaMadrina.IsPlayerInvulnerableToAnxiety)
+        {
+            nextStatus = $"BENDICIÓN DE HADAS ({HadaMadrina.PlayerNearbyFairyCount}): INVULNERABLE A LA ANSIEDAD";
+            nextStatusColor = new Color(1f, 0.94f, 0.45f);
+        }
+        else if (power != null && power.IsMeditationProtected)
+        {
+            nextStatus = $"MEDITACIÓN ACTIVA: {Mathf.CeilToInt(power.MeditationRemainingTime)} s · Protección 95% ansiedad";
+            nextStatusColor = new Color(0.25f, 0.9f, 1f);
+        }
+        else if (SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsClimbing)
+        {
+            nextStatus = $"ESCALANDO PARED: {SimplePlayerController.Instance.ClimbTimeRemaining:0.0} s · (+Ansiedad)";
+            nextStatusColor = new Color(1f, 0.78f, 0.25f);
+        }
+        else if (empowered)
         {
             nextStatus = $"PASTILLA ACTIVA: {Mathf.CeilToInt(power.RemainingTime)} s · Daño: {power.CurrentDamage} HP ({power.currentPowerMode})";
             nextStatusColor = power.CurrentModeColor;
@@ -163,6 +213,16 @@ public class GameplayStatusHUD : MonoBehaviour
         {
             nextStatus = $"ANSIEDAD CRÍTICA · Busca una pastilla {powerModeInfo}";
             nextStatusColor = new Color(1f, 0.4f, 0.4f);
+        }
+        else if (anxiety != null && anxiety.currentRoom != null && anxiety.currentRoom.archetype == RoomArchetype.SafeRoom)
+        {
+            nextStatus = $"ZONA SEGURA · Recuperando calma · {powerModeInfo}";
+            nextStatusColor = new Color(0.35f, 0.95f, 0.78f);
+        }
+        else if (HadaMadrina.PlayerNearbyFairyCount > 0)
+        {
+            nextStatus = $"HADAS CERCANAS ({HadaMadrina.PlayerNearbyFairyCount}) · Recuperación +{HadaMadrina.PlayerRecoveryBonusPerSecond:0.0}/s";
+            nextStatusColor = new Color(0.72f, 0.96f, 1f);
         }
         else
         {

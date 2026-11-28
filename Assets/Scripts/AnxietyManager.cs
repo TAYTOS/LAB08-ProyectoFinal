@@ -73,7 +73,14 @@ public class AnxietyManager : MonoBehaviour
     public void AddAnxiety(float amount)
     {
         if (isDead || (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsEmpowered)) return;
-        currentAnxiety = Mathf.Clamp(currentAnxiety + Mathf.Max(0f, amount), 0f, maxAnxiety);
+        HadaMadrina.UpdateGlobalPlayerFairyBuff();
+        if (HadaMadrina.IsPlayerInvulnerableToAnxiety) return; // Buff de 25+ Hadas Madrinas en 5m
+        float gain = Mathf.Max(0f, amount);
+        if (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsMeditationProtected)
+        {
+            gain *= 0.05f; // Pastilla de meditación: protege la subida de ansiedad en un 95%
+        }
+        currentAnxiety = Mathf.Clamp(currentAnxiety + gain, 0f, maxAnxiety);
     }
 
     public void Calm(float amount)
@@ -581,7 +588,16 @@ public class AnxietyManager : MonoBehaviour
             if (activeGlitchWalls.Count > 0) LimpiarParedesParanoia();
             return;
         }
-        if (currentRoom == null) return;
+
+        // Actualizar siempre el conteo de Hadas Madrinas cercanas (incluso en puertas/rampas donde currentRoom == null)
+        HadaMadrina.UpdateGlobalPlayerFairyBuff();
+        if (currentRoom == null)
+        {
+            float fairyCalm = HadaMadrina.IsPlayerInvulnerableToAnxiety ? 18f : HadaMadrina.PlayerRecoveryBonusPerSecond;
+            if (fairyCalm > 0f)
+                currentAnxiety = Mathf.Clamp(currentAnxiety - fairyCalm * Time.deltaTime, 0f, maxAnxiety);
+            return;
+        }
 
         // Si estamos en un espacio seguro, la ansiedad baja rápidamente y no se activan fobias
         if (currentRoom.archetype == RoomArchetype.SafeRoom)
@@ -608,6 +624,24 @@ public class AnxietyManager : MonoBehaviour
         float agoFactor = GetPhobiaEffectiveness(PhobiaType.Agoraphobia);
         if (agoFactor > 0f && (currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3))
             anxietyChange += 12f * agoFactor;
+
+        // Hadas Madrinas cercanas aumentan la recuperación de ansiedad; con 25+ en 5m el jugador es invulnerable
+        HadaMadrina.UpdateGlobalPlayerFairyBuff();
+        if (HadaMadrina.IsPlayerInvulnerableToAnxiety)
+        {
+            if (anxietyChange > 0f) anxietyChange = 0f;
+            anxietyChange -= 18f;
+        }
+        else if (HadaMadrina.PlayerNearbyFairyCount > 0)
+        {
+            anxietyChange -= HadaMadrina.PlayerRecoveryBonusPerSecond;
+        }
+
+        // Si hay protección de Pastilla de Meditación, reducir en 95% cualquier subida ambiental
+        if (anxietyChange > 0f && PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsMeditationProtected)
+        {
+            anxietyChange *= 0.05f;
+        }
 
         // Aplicamos el cambio
         currentAnxiety = Mathf.Clamp(currentAnxiety + anxietyChange * Time.deltaTime, 0f, maxAnxiety);
