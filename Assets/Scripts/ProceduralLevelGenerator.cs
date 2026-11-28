@@ -322,8 +322,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
     {
         if (startRoom != null)
         {
-            gx = Mathf.Clamp(Mathf.RoundToInt(startRoom.roomRect.center.x), 0, mapWidth - 1);
-            gz = Mathf.Clamp(Mathf.RoundToInt(startRoom.roomRect.center.y), 0, mapDepth - 1);
+            gx = Mathf.Clamp(Mathf.RoundToInt(startRoom.room.center.x), 0, mapWidth - 1);
+            gz = Mathf.Clamp(Mathf.RoundToInt(startRoom.room.center.y), 0, mapDepth - 1);
             return true;
         }
         gx = 0;
