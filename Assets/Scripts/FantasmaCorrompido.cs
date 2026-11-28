@@ -47,7 +47,20 @@ public class FantasmaCorrompido : MonoBehaviour
         {
             root = Instantiate(modelPrefab, spawnPos, Quaternion.identity, parent);
             root.name = "FantasmaCorrompido_Negativo";
-            root.transform.localScale = Vector3.one * 0.75f;
+            // Normalizar escala del FBX a ~1.35m para que siempre sea claramente visible independientemente de la escala de importación
+            Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
+            if (rends != null && rends.Length > 0)
+            {
+                Bounds b = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+                float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (maxDim > 0.001f)
+                    root.transform.localScale *= (1.35f / maxDim);
+            }
+            else
+            {
+                root.transform.localScale = Vector3.one * 0.75f;
+            }
         }
         else
         {

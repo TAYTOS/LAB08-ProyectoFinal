@@ -26,12 +26,14 @@ public class HadaMadrina : MonoBehaviour
     public float cohesionWeight = 1.35f;
     public float playerCohesionWeight = 1.55f;
 
-    [Header("Sistema Propio de Ansiedad (Solo con Hostiles)")]
+    [Header("Sistema Propio de Ansiedad (Solo con Hostiles + Soporte Mutuo)")]
     public float maxFairyAnxiety = 100f;
     public float fairyAnxiety = 0f;
     public float hostileDetectionRadius = 7.5f;
-    public float hostileAnxietyRate = 24f;
-    public float calmRecoveryRate = 8f;
+    public float hostileAnxietyRate = 9.5f;
+    public float calmRecoveryRate = 10f;
+    public float peerSupportPerFairy = 0.14f; // 14% menos ansiedad por cada hada compañera cercana (máx 85%)
+    public float peerCalmBonusPerFairy = 1.8f;
 
     [Header("Iluminación Escalable por Conjunto")]
     public float baseLightIntensity = 1.2f;
@@ -48,6 +50,8 @@ public class HadaMadrina : MonoBehaviour
     private float nextAnxietyTick;
     private float visibilityTimer;
     private bool isRandomlyVisible = true;
+    private float currentOpacity = 1f;
+    private float targetOpacity = 1f;
     private Vector3 lastPlayerPos;
     private Vector3 estimatedPlayerVel;
     private Vector3 smoothedSteer;
@@ -126,11 +130,16 @@ public class HadaMadrina : MonoBehaviour
     {
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
         fairyMaterial = new Material(shader);
+        FantasmitaProtector.ConfigureMaterialTransparent(fairyMaterial);
         Color glow = new Color(0.85f, 0.96f, 1f, 1f);
         if (fairyMaterial.HasProperty("_BaseColor")) fairyMaterial.SetColor("_BaseColor", glow);
         if (fairyMaterial.HasProperty("_Color")) fairyMaterial.color = glow;
         fairyRenderer = GetComponent<Renderer>();
-        if (fairyRenderer != null) fairyRenderer.sharedMaterial = fairyMaterial;
+        if (fairyRenderer != null)
+        {
+            fairyRenderer.sharedMaterial = fairyMaterial;
+            fairyRenderer.enabled = true;
+        }
 
         fairyLight = gameObject.AddComponent<Light>();
         fairyLight.type = LightType.Point;
@@ -146,8 +155,9 @@ public class HadaMadrina : MonoBehaviour
         cruiseSpeedFactor = Random.Range(0.76f, 1.14f);
         orbitSense = Random.value < 0.5f ? 1f : -1f;
         isRandomlyVisible = Random.value < 0.65f;
+        targetOpacity = isRandomlyVisible ? 1f : 0.22f;
+        currentOpacity = targetOpacity;
         visibilityTimer = Random.Range(2.5f, 6f);
-        if (fairyRenderer != null) fairyRenderer.enabled = isRandomlyVisible;
     }
 
     void OnEnable()
@@ -188,21 +198,23 @@ public class HadaMadrina : MonoBehaviour
         // 2. Algoritmo de Flocking 3D (otras hadas + jugador como uno más de la manada)
         StepFlocking(Mathf.Min(Time.deltaTime, 0.05f));
 
-        // 3. Visibilidad aleatoria por unos cuantos segundos (siempre visible si hay buff activo de 25+)
+        // 3. Opacidad aleatoria entre translúcida (0.22) y brillante (1.0) — nunca completamente invisible
         visibilityTimer -= Time.deltaTime;
         if (visibilityTimer <= 0f)
         {
             isRandomlyVisible = !isRandomlyVisible;
             visibilityTimer = isRandomlyVisible ? Random.Range(3f, 6.5f) : Random.Range(2f, 4.5f);
+            targetOpacity = isRandomlyVisible ? 1f : Random.Range(0.20f, 0.38f);
         }
-        bool showVisual = isRandomlyVisible || PlayerNearbyFairyCount >= 25;
-        if (fairyRenderer != null && fairyRenderer.enabled != showVisual)
+        float desiredAlpha = PlayerNearbyFairyCount >= 25 ? 1f : targetOpacity;
+        currentOpacity = Mathf.MoveTowards(currentOpacity, desiredAlpha, Time.deltaTime * 1.3f);
+        if (fairyRenderer != null && !fairyRenderer.enabled)
         {
-            fairyRenderer.enabled = showVisual;
+            fairyRenderer.enabled = true;
         }
 
-        // 4. Emitir más luz dependiendo de cuántas estén en conjunto
-        UpdateGroupLuminosity(showVisual);
+        // 4. Emitir más luz dependiendo de cuántas estén en conjunto y su opacidad actual
+        UpdateGroupLuminosity(currentOpacity);
     }
 
     void UpdateFairyAnxiety(float dt)
@@ -226,10 +238,27 @@ public class HadaMadrina : MonoBehaviour
             }
         }
 
+        int peers = Mathf.Max(0, NearbyGroupCount - 1);
+        float supportProtection = Mathf.Min(0.85f, peers * peerSupportPerFairy);
+        float peerCalm = peers * peerCalmBonusPerFairy;
+
         if (hostileNear)
-            fairyAnxiety = Mathf.Min(maxFairyAnxiety, fairyAnxiety + hostileAnxietyRate * dt);
+        {
+            // Con 12+ compañeras juntas se protegen por completo entre sí; con menos, amortiguan fuertemente el miedo
+            if (peers >= 11)
+            {
+                fairyAnxiety = Mathf.Max(0f, fairyAnxiety - (calmRecoveryRate + peerCalm) * dt);
+            }
+            else
+            {
+                float netGain = hostileAnxietyRate * (1f - supportProtection) - peerCalm * 0.35f;
+                fairyAnxiety = Mathf.Clamp(fairyAnxiety + netGain * dt, 0f, maxFairyAnxiety);
+            }
+        }
         else
-            fairyAnxiety = Mathf.Max(0f, fairyAnxiety - calmRecoveryRate * dt);
+        {
+            fairyAnxiety = Mathf.Max(0f, fairyAnxiety - (calmRecoveryRate + peerCalm) * dt);
+        }
     }
 
     void StepFlocking(float dt)
@@ -427,30 +456,34 @@ public class HadaMadrina : MonoBehaviour
         transform.position = pos + step;
     }
 
-    void UpdateGroupLuminosity(bool isVisibleNow)
+    void UpdateGroupLuminosity(float alpha)
     {
         if (fairyLight == null) return;
 
-        // Optimización: encender la luz puntual solo si está visible y cerca del jugador
-        bool nearPlayer = isVisibleNow && (SimplePlayerController.Instance == null
-            || (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 400f);
+        // Optimización: encender la luz puntual solo si está cerca del jugador
+        bool nearPlayer = SimplePlayerController.Instance == null
+            || (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 400f;
         fairyLight.enabled = nearPlayer;
-        if (!nearPlayer) return;
 
-        float targetIntensity = Mathf.Min(maxLightIntensity, baseLightIntensity + (NearbyGroupCount - 1) * bonusIntensityPerFairy);
-        float targetRange = baseLightRange + Mathf.Min(8f, (NearbyGroupCount - 1) * 0.35f);
-        fairyLight.intensity = Mathf.Lerp(fairyLight.intensity, targetIntensity, Time.deltaTime * 5f);
-        fairyLight.range = Mathf.Lerp(fairyLight.range, targetRange, Time.deltaTime * 5f);
+        float lumScale = Mathf.Lerp(0.32f, 1.0f, Mathf.Clamp01(alpha));
+        if (nearPlayer)
+        {
+            float targetIntensity = Mathf.Min(maxLightIntensity, baseLightIntensity + (NearbyGroupCount - 1) * bonusIntensityPerFairy) * lumScale;
+            float targetRange = baseLightRange + Mathf.Min(8f, (NearbyGroupCount - 1) * 0.35f);
+            fairyLight.intensity = Mathf.Lerp(fairyLight.intensity, targetIntensity, Time.deltaTime * 5f);
+            fairyLight.range = Mathf.Lerp(fairyLight.range, targetRange, Time.deltaTime * 5f);
+        }
 
         // Si el hada está asustada por un hostil, su color se torna más tenue/violeta; si hay 25+ brilla dorado
         if (fairyMaterial != null)
         {
             Color col = PlayerNearbyFairyCount >= 25
-                ? new Color(1f, 0.96f, 0.55f, 1f)
-                : Color.Lerp(new Color(0.75f, 0.95f, 1f, 1f), new Color(0.65f, 0.35f, 0.95f, 1f), fairyAnxiety / maxFairyAnxiety);
+                ? new Color(1f, 0.96f, 0.55f, alpha)
+                : Color.Lerp(new Color(0.75f, 0.95f, 1f, alpha), new Color(0.65f, 0.35f, 0.95f, alpha), fairyAnxiety / maxFairyAnxiety);
+            col.a = Mathf.Clamp(alpha, 0.20f, 1f);
             if (fairyMaterial.HasProperty("_BaseColor")) fairyMaterial.SetColor("_BaseColor", col);
             if (fairyMaterial.HasProperty("_Color")) fairyMaterial.color = col;
-            fairyLight.color = col;
+            if (nearPlayer) fairyLight.color = new Color(col.r, col.g, col.b, 1f);
         }
     }
 }

@@ -328,6 +328,15 @@ public class GravityEventManager : MonoBehaviour
         }
     }
 
+    public void TriggerAbsoluteGravityDirect(RoomGravityOrientation orientation)
+    {
+        IsWarningActive = false;
+        IsTemporalActive = false;
+        RemainingEventTime = 0f;
+        multipleQueue.Clear();
+        ApplyAbsoluteRotation(orientation, GravityEventType.AbsolutoEfectivo, 0);
+    }
+
     public void SetBaseOrientationSilent(RoomGravityOrientation orientation)
     {
         IsWarningActive = false;

@@ -32,6 +32,14 @@ public class CuadroDeLuz : MonoBehaviour
     public float dangerCheckInterval = 0.35f;
     public float hostileDangerRadius = 8f;
 
+    [Header("Reproducción, Crecimiento y Migración")]
+    public bool isJuvenile = false;
+    public float growthProgress = 1f; // 0.35 -> 1.0 al madurar
+    public float growthDuration = 26f;
+    public float breedDistance = 3.0f;
+    public float breedCooldown = 25f;
+    public const int MaxActiveCuadros = 36;
+
     public bool IsLit { get; private set; } = true;
     public bool IsInDanger { get; private set; } = false;
     public bool IsBeingHuntedByCienpies { get; private set; } = false;
@@ -43,10 +51,16 @@ public class CuadroDeLuz : MonoBehaviour
     private Bounds roomBounds;
     private bool hasBounds;
     private Vector3 inwardNormal = Vector3.down;
+    private Vector3 adultScale = Vector3.one;
+    private float adultIntensity = 6.5f;
+    private float adultRange = 14f;
 
     private float stateTimer;
     private float nextDangerCheck;
     private float nextHuntZapTime;
+    private float nextBreedTime;
+    private bool hasMigrationTarget;
+    private Vector3 migrationTarget;
     private Vector3 stealthTarget;
     private CienpiesEnjambre currentPrey;
     private Vector3 cienpiesThreatCenter;
@@ -54,29 +68,35 @@ public class CuadroDeLuz : MonoBehaviour
     public static CuadroDeLuz Create(
         Vector3 ceilingPos, Vector3 panelScale, Bounds roomCeilingBounds, Transform parent,
         float intensity = 6.5f, float range = 14f, bool permanentStatic = false, Color? customColor = null,
-        Vector3? ceilingInwardNormal = null, Bounds? roomVolumeBounds = null)
+        Vector3? ceilingInwardNormal = null, Bounds? roomVolumeBounds = null, bool startAsJuvenile = false)
     {
         Vector3 normal = ceilingInwardNormal.HasValue && ceilingInwardNormal.Value.sqrMagnitude > 0.01f
             ? ceilingInwardNormal.Value.normalized
             : Vector3.down;
 
         GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        go.name = permanentStatic ? "CuadroDeLuz_Estatico" : "CuadroDeLuz_Esencial";
+        go.name = startAsJuvenile ? "CuadroDeLuz_Pequeno" : (permanentStatic ? "CuadroDeLuz_Estatico" : "CuadroDeLuz_Esencial");
         go.layer = 8;
         go.transform.SetParent(parent, false);
         go.transform.position = ceilingPos;
         go.transform.rotation = Quaternion.FromToRotation(Vector3.down, normal);
-        go.transform.localScale = panelScale;
+        go.transform.localScale = startAsJuvenile ? panelScale * 0.38f : panelScale;
 
         EnemyHealth eh = go.AddComponent<EnemyHealth>();
         eh.maxHealth = 50f;
         eh.alturaBarra = -0.45f;
 
         CuadroDeLuz cuadro = go.AddComponent<CuadroDeLuz>();
-        cuadro.normalIntensity = intensity;
-        cuadro.normalRange = range;
-        cuadro.isPermanentStatic = permanentStatic;
+        cuadro.adultScale = panelScale;
+        cuadro.adultIntensity = intensity;
+        cuadro.adultRange = range;
+        cuadro.normalIntensity = startAsJuvenile ? intensity * 0.42f : intensity;
+        cuadro.normalRange = startAsJuvenile ? range * 0.5f : range;
+        cuadro.isPermanentStatic = startAsJuvenile ? false : permanentStatic;
+        cuadro.isJuvenile = startAsJuvenile;
+        cuadro.growthProgress = startAsJuvenile ? 0.38f : 1f;
         cuadro.inwardNormal = normal;
+        cuadro.nextBreedTime = Time.time + Random.Range(14f, 28f);
         if (customColor.HasValue) cuadro.normalLightColor = customColor.Value;
         cuadro.ceilingBounds = roomCeilingBounds;
         cuadro.roomBounds = roomVolumeBounds.HasValue
@@ -84,6 +104,7 @@ public class CuadroDeLuz : MonoBehaviour
             : new Bounds(ceilingPos + normal * 3f, new Vector3(14f, 10f, 14f));
         cuadro.hasBounds = true;
         cuadro.InitializeVisuals();
+        if (startAsJuvenile) cuadro.PickMigrationRoomTarget();
         return cuadro;
     }
 
@@ -138,6 +159,45 @@ public class CuadroDeLuz : MonoBehaviour
     {
         if (Time.timeScale <= 0f) return;
 
+        // 0. Crecimiento gradual de pequeños Cuadros de Luz + migración hacia otras salas
+        if (isJuvenile)
+        {
+            growthProgress = Mathf.Min(1f, growthProgress + (0.62f / Mathf.Max(5f, growthDuration)) * Time.deltaTime);
+            transform.localScale = adultScale * growthProgress;
+            normalIntensity = adultIntensity * Mathf.Lerp(0.42f, 1f, (growthProgress - 0.38f) / 0.62f);
+            normalRange = adultRange * Mathf.Lerp(0.5f, 1f, (growthProgress - 0.38f) / 0.62f);
+            if (fixtureLight != null)
+            {
+                fixtureLight.intensity = normalIntensity;
+                fixtureLight.range = normalRange;
+            }
+            if (growthProgress >= 1f)
+            {
+                isJuvenile = false;
+                gameObject.name = "CuadroDeLuz_Esencial";
+            }
+        }
+
+        if (hasMigrationTarget && !isPermanentStatic && !IsBeingHuntedByCienpies)
+        {
+            Vector3 toDest = migrationTarget - transform.position;
+            if (toDest.sqrMagnitude <= 1.2f)
+            {
+                hasMigrationTarget = false;
+                // Establecerse en la nueva sala (re-anclarse a su techo cercano)
+                if (Physics.Raycast(transform.position + inwardNormal * 0.4f, -inwardNormal, out RaycastHit snap, 3f, 1 << 6, QueryTriggerInteraction.Ignore))
+                {
+                    transform.position = snap.point + inwardNormal * 0.045f;
+                }
+                ceilingBounds = new Bounds(transform.position, new Vector3(10f, 10f, 10f));
+                roomBounds = new Bounds(transform.position + inwardNormal * 2.5f, new Vector3(12f, 10f, 12f));
+            }
+            else
+            {
+                transform.position += toDest.normalized * (stealthMoveSpeed * 1.9f * Time.deltaTime);
+            }
+        }
+
         // 1. Evaluar sensación de peligro y sombras dinámicas por cercanía (evita que la luz traspase muros a salas oscuras)
         if (Time.time >= nextDangerCheck)
         {
@@ -145,7 +205,7 @@ public class CuadroDeLuz : MonoBehaviour
             EvaluateDanger();
             if (fixtureLight != null && SimplePlayerController.Instance != null)
             {
-                bool close = (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 256f; // 16m
+                bool close = (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 110f; // ~10.5m
                 fixtureLight.shadows = close ? LightShadows.Hard : LightShadows.None;
             }
         }
@@ -313,6 +373,78 @@ public class CuadroDeLuz : MonoBehaviour
             IsInDanger = dangerNow;
             if (IsInDanger) IsLit = true; // En peligro enciende luz roja de advertencia
             ApplyVisualState();
+        }
+
+        // D) Reproducción: si 2 Cuadros de Luz adultos se juntan en una sala con varios cuadros, nace un pequeño CuadroDeLuz que crecerá y migrará
+        if (!isJuvenile && Time.time >= nextBreedTime && ActiveCuadros.Count < MaxActiveCuadros)
+        {
+            float breedSq = breedDistance * breedDistance;
+            int cuadrosInThisRoom = 0;
+            CuadroDeLuz mate = null;
+            for (int i = 0; i < ActiveCuadros.Count; i++)
+            {
+                CuadroDeLuz other = ActiveCuadros[i];
+                if (other == null || other == this) continue;
+                if (roomBounds.Contains(other.transform.position)) cuadrosInThisRoom++;
+                if (!other.isJuvenile && (other.transform.position - transform.position).sqrMagnitude <= breedSq)
+                {
+                    mate = other;
+                }
+            }
+
+            if (mate != null && cuadrosInThisRoom < 6)
+            {
+                nextBreedTime = Time.time + breedCooldown;
+                mate.nextBreedTime = Time.time + breedCooldown;
+                Vector3 childPos = (transform.position + mate.transform.position) * 0.5f + inwardNormal * 0.08f;
+                Create(
+                    childPos,
+                    adultScale,
+                    ceilingBounds,
+                    transform.parent,
+                    adultIntensity,
+                    adultRange,
+                    false,
+                    normalLightColor,
+                    inwardNormal,
+                    roomBounds,
+                    true);
+            }
+        }
+    }
+
+    void PickMigrationRoomTarget()
+    {
+        RoomData[] rooms = FindObjectsByType<RoomData>(FindObjectsSortMode.None);
+        if (rooms == null || rooms.Length == 0) return;
+
+        RoomData bestRoom = null;
+        float bestScore = float.MaxValue;
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            RoomData r = rooms[i];
+            if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
+            if (roomBounds.Contains(r.MovementBounds.center)) continue;
+            float dist = Vector3.Distance(transform.position, r.MovementBounds.center);
+            if (dist < 4f || dist > 38f) continue;
+            // Priorizar salas oscuras o con menos luz cercanas
+            float score = dist + r.illuminationLevel * 18f;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestRoom = r;
+            }
+        }
+
+        if (bestRoom != null)
+        {
+            Vector3 g = GravityEventManager.GetGravityVector(bestRoom.roomOrientation).normalized;
+            inwardNormal = g;
+            transform.rotation = Quaternion.FromToRotation(Vector3.down, inwardNormal);
+            Bounds mb = bestRoom.MovementBounds;
+            float halfSpan = Mathf.Abs(g.y) > 0.5f ? mb.extents.y : (Mathf.Abs(g.x) > 0.5f ? mb.extents.x : mb.extents.z);
+            migrationTarget = mb.center - g * Mathf.Max(0.5f, halfSpan - 0.1f);
+            hasMigrationTarget = true;
         }
     }
 

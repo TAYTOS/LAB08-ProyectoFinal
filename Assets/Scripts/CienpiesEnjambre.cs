@@ -32,6 +32,13 @@ public class CienpiesEnjambre : MonoBehaviour
     public float cuadroAttackRange = 1.8f;
     public float cuadroAttackDps = 6f;
 
+    [Header("Reproducción, Crecimiento y Migración")]
+    public bool isJuvenile = false;
+    public float growthProgress = 1f;
+    public float growthDuration = 20f;
+    public float breedCooldown = 22f;
+    public const int MaxActiveCienpies = 64;
+
     // Estado global del enjambre alrededor del jugador (> 10 en 5m => ansiedad)
     public static int PlayerNearbySwarmCount { get; private set; }
     private static int lastGlobalEvalFrame = -1;
@@ -40,6 +47,9 @@ public class CienpiesEnjambre : MonoBehaviour
     private Vector3 moveDir = Vector3.forward;
     private float wanderPhase;
     private float nextSenseTime;
+    private float nextBreedTime;
+    private bool hasMigrationTarget;
+    private Vector3 migrationTarget;
     private Vector3 cachedSteering = Vector3.zero;
     private bool isHuntingCuadro = false;
     private CuadroDeLuz huntedCuadro = null;
@@ -50,12 +60,13 @@ public class CienpiesEnjambre : MonoBehaviour
 
     private const int RoomLayerMask = 1 << 6;
 
-    public static CienpiesEnjambre Create(Vector3 spawnPos, Vector3 initialSurfaceNormal, Transform parent = null)
+    public static CienpiesEnjambre Create(Vector3 spawnPos, Vector3 initialSurfaceNormal, Transform parent = null, bool startAsJuvenile = false)
     {
-        GameObject root = new GameObject("Cienpies_Enjambre");
+        GameObject root = new GameObject(startAsJuvenile ? "Cienpies_Pequeno" : "Cienpies_Enjambre");
         root.layer = 8;
         root.transform.SetParent(parent, false);
         root.transform.position = spawnPos;
+        root.transform.localScale = startAsJuvenile ? Vector3.one * 0.45f : Vector3.one;
 
         SphereCollider sc = root.AddComponent<SphereCollider>();
         sc.isTrigger = true;
@@ -67,7 +78,11 @@ public class CienpiesEnjambre : MonoBehaviour
 
         CienpiesEnjambre c = root.AddComponent<CienpiesEnjambre>();
         c.surfaceNormal = initialSurfaceNormal.sqrMagnitude > 0.01f ? initialSurfaceNormal.normalized : Vector3.up;
+        c.isJuvenile = startAsJuvenile;
+        c.growthProgress = startAsJuvenile ? 0.45f : 1f;
+        c.nextBreedTime = Time.time + Random.Range(12f, 24f);
         c.InitializeBody();
+        if (startAsJuvenile) c.PickMigrationTarget();
         return c;
     }
 
@@ -209,10 +224,24 @@ public class CienpiesEnjambre : MonoBehaviour
         UpdateGlobalSwarmAnxiety();
 
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
+
+        // Crecimiento gradual de crías de ciempiés
+        if (isJuvenile)
+        {
+            growthProgress = Mathf.Min(1f, growthProgress + (0.55f / Mathf.Max(5f, growthDuration)) * dt);
+            transform.localScale = Vector3.one * growthProgress;
+            if (growthProgress >= 1f)
+            {
+                isJuvenile = false;
+                gameObject.name = "Cienpies_Enjambre";
+            }
+        }
+
         if (Time.time >= nextSenseTime)
         {
             nextSenseTime = Time.time + 0.2f;
             EvaluateSteering();
+            TryBreedWithColleagues();
         }
 
         // Si estamos cazando un Cuadro de Luz (roles invertidos: > 10 ciempiés en la sala) y estamos en rango, dañarlo
@@ -353,8 +382,67 @@ public class CienpiesEnjambre : MonoBehaviour
             if (toPrey.sqrMagnitude > 0.01f)
                 steer += toPrey.normalized * 4.8f;
         }
+        else if (hasMigrationTarget)
+        {
+            Vector3 toMig = migrationTarget - pos;
+            if (toMig.sqrMagnitude <= 6.25f)
+            {
+                hasMigrationTarget = false;
+            }
+            else
+            {
+                steer += toMig.normalized * 3.1f;
+            }
+        }
 
         cachedSteering = steer;
+    }
+
+    void TryBreedWithColleagues()
+    {
+        if (isJuvenile || Time.time < nextBreedTime || ActiveCienpies.Count >= MaxActiveCienpies) return;
+
+        int veryClose = 0;
+        Vector3 pos = transform.position;
+        for (int i = 0; i < ActiveCienpies.Count; i++)
+        {
+            CienpiesEnjambre other = ActiveCienpies[i];
+            if (other == null || other == this || other.isJuvenile) continue;
+            if ((other.transform.position - pos).sqrMagnitude <= 4.8f) // <= ~2.2m
+                veryClose++;
+        }
+
+        if (veryClose >= 3)
+        {
+            nextBreedTime = Time.time + breedCooldown;
+            Create(pos + surfaceNormal * 0.05f, surfaceNormal, transform.parent, true);
+        }
+    }
+
+    void PickMigrationTarget()
+    {
+        RoomData[] rooms = FindObjectsByType<RoomData>(FindObjectsSortMode.None);
+        if (rooms == null || rooms.Length == 0) return;
+
+        RoomData chosen = null;
+        float bestDist = float.MaxValue;
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            RoomData r = rooms[i];
+            if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
+            float d = Vector3.Distance(transform.position, r.MovementBounds.center);
+            if (d < 8f || d > 36f) continue;
+            if (d < bestDist && Random.value < 0.65f)
+            {
+                bestDist = d;
+                chosen = r;
+            }
+        }
+        if (chosen != null)
+        {
+            migrationTarget = chosen.MovementBounds.center;
+            hasMigrationTarget = true;
+        }
     }
 
     void CrawlOnSurface(float stepDist)

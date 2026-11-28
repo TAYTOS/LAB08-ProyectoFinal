@@ -578,7 +578,8 @@ public class AnxietyUI : MonoBehaviour
 
         yield return new WaitForSeconds(4f);
 
-        panelNotificacionTrauma.SetActive(false);
+        if (panelNotificacionTrauma != null)
+            panelNotificacionTrauma.SetActive(false);
         corrutinaNotificacion = null;
     }
 }
