@@ -211,11 +211,17 @@ public class ProceduralLevelGenerator : MonoBehaviour
     public GameObject maniquiLuminosoPrefab;
     public bool spawnManiquiLuminoso = true;
 
-    [Header("Entidades Especiales (Fantasmas y Fotones)")]
+    [Header("Entidades Especiales (Fantasmas, Maniquí, Monstruo, Demonio)")]
     [Tooltip("Prefab/modelo para el Fantasmita Protector (scary-halloween-ghost).")]
     public GameObject fantasmitaProtectorPrefab;
     [Tooltip("Prefab/modelo para el Fantasma Corrompido (boo-but-scary).")]
     public GameObject fantasmaCorrompidoPrefab;
+    [Tooltip("Prefab/modelo para el Maniquí (Goalkeeper Idle.fbx).")]
+    public GameObject maniquiGoalkeeperPrefab;
+    [Tooltip("Prefab/modelo para el Monstruo (Horror_Tale_3_Tom.fbx).")]
+    public GameObject monstruoScaryPrefab;
+    [Tooltip("Prefab/modelo para el Demonio (mounstro_caminar.fbx).")]
+    public GameObject demonioCaminarPrefab;
 
     [Header("Arquitectura 3D (Rampas, Puentes, Plataformas y Desfiladeros)")]
     [Tooltip("Activa la generación procedural de habitaciones con desniveles, desfiladeros, puentes, plataformas elevadas y rampas.")]
@@ -766,7 +772,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         SpawnGlobalEntities();
     }
 
-    public bool IsWithinSafeRoomRadius(Vector3 pos, float radius = 20f)
+    public bool IsWithinSafeRoomRadius(Vector3 pos, float radius = 30f)
     {
         if (leafNodes == null) return false;
         float rSq = radius * radius;
@@ -802,7 +808,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 node.floorElevation + 0.5f,
                 (s.y + Random.Range(1, Mathf.Max(2, s.height - 1))) * cellSize
             );
-            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
+            if (IsWithinSafeRoomRadius(pos, 30f)) continue;
 
             if (UnityEngine.AI.NavMesh.SamplePosition(pos, out UnityEngine.AI.NavMeshHit hit, 4f, UnityEngine.AI.NavMesh.AllAreas))
             {
@@ -949,6 +955,36 @@ public class ProceduralLevelGenerator : MonoBehaviour
         return Resources.Load<GameObject>("Sketchfab_Boo");
     }
 
+    public GameObject ResolveManiquiPrefab()
+    {
+        if (maniquiGoalkeeperPrefab != null) return maniquiGoalkeeperPrefab;
+#if UNITY_EDITOR
+        maniquiGoalkeeperPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Goalkeeper Idle.fbx");
+        if (maniquiGoalkeeperPrefab != null) return maniquiGoalkeeperPrefab;
+#endif
+        return Resources.Load<GameObject>("Goalkeeper Idle");
+    }
+
+    public GameObject ResolveMonstruoPrefab()
+    {
+        if (monstruoScaryPrefab != null) return monstruoScaryPrefab;
+#if UNITY_EDITOR
+        monstruoScaryPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/scary-monster/source/Horror_Tale_3_Tom.fbx");
+        if (monstruoScaryPrefab != null) return monstruoScaryPrefab;
+#endif
+        return Resources.Load<GameObject>("Horror_Tale_3_Tom");
+    }
+
+    public GameObject ResolveDemonioPrefab()
+    {
+        if (demonioCaminarPrefab != null) return demonioCaminarPrefab;
+#if UNITY_EDITOR
+        demonioCaminarPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/mounstro_caminar.fbx");
+        if (demonioCaminarPrefab != null) return demonioCaminarPrefab;
+#endif
+        return Resources.Load<GameObject>("mounstro_caminar");
+    }
+
     void SpawnSpecialEntities3D()
     {
         if (leafNodes == null || leafNodes.Count < 2) return;
@@ -982,7 +1018,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         {
             BSPNode n = highClutterRooms[i];
             Vector3 pos = new Vector3(n.room.center.x * cellSize, n.floorElevation + 1.8f, n.room.center.y * cellSize);
-            if (IsWithinSafeRoomRadius(pos, 20f)) continue;
+            if (IsWithinSafeRoomRadius(pos, 30f)) continue;
             FantasmitaProtector.Create(pos, protectorPrefab, levelParent.transform);
             protectorSpawned++;
         }
@@ -994,7 +1030,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             BSPNode n = leafNodes[i];
             if (n == null || n == startRoom || n.archetype == RoomArchetype.SafeRoom) continue;
             Vector3 cPos = new Vector3(n.room.center.x * cellSize, n.floorElevation + n.roomHeight * 0.5f, n.room.center.y * cellSize);
-            if (IsWithinSafeRoomRadius(cPos, 20f)) continue;
+            if (IsWithinSafeRoomRadius(cPos, 30f)) continue;
             lowestLightRooms.Add(n);
         }
 
@@ -1039,7 +1075,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             if (!esEstrecha && !esMuyGrande) continue;
 
             Vector3 center = new Vector3(n.room.center.x * cellSize, n.floorElevation + n.roomHeight * 0.5f, n.room.center.y * cellSize);
-            if (IsWithinSafeRoomRadius(center, 20f)) continue;
+            if (IsWithinSafeRoomRadius(center, 30f)) continue;
             cienpiesRooms.Add(n);
         }
 
@@ -1052,6 +1088,38 @@ public class ProceduralLevelGenerator : MonoBehaviour
             Bounds rb = new Bounds(center, new Vector3(r.width * cellSize, n.roomHeight, r.height * cellSize));
             CienpiesEnjambre.SpawnColonyInRoom(center, rb, levelParent.transform, 8, 14);
         }
+
+        // 5. Maniquíes (Goalkeeper Idle.fbx): se generan por igual en las salas, adoptando LUZ u OSCURIDAD según luminosidad
+        GameObject maniquiModel = ResolveManiquiPrefab();
+        List<BSPNode> maniquiPool = new List<BSPNode>();
+        for (int i = 0; i < leafNodes.Count; i++)
+        {
+            BSPNode n = leafNodes[i];
+            if (n == null || n == startRoom || n.archetype == RoomArchetype.SafeRoom) continue;
+            Vector3 center = new Vector3((n.room.x + (n.room.width - 1) * 0.5f) * cellSize, n.floorElevation + n.roomHeight * 0.5f, (n.room.y + (n.room.height - 1) * 0.5f) * cellSize);
+            if (IsWithinSafeRoomRadius(center, 30f)) continue;
+            maniquiPool.Add(n);
+        }
+
+        int maniquiTarget = Mathf.Min(maniquiPool.Count, 5);
+        for (int i = 0; i < maniquiTarget; i++)
+        {
+            int pick = Random.Range(0, maniquiPool.Count);
+            BSPNode n = maniquiPool[pick];
+            maniquiPool.RemoveAt(pick);
+
+            RectInt r = n.room;
+            Vector3 mid = new Vector3((r.x + (r.width - 1) * 0.5f) * cellSize, n.floorElevation + n.roomHeight * 0.5f, (r.y + (r.height - 1) * 0.5f) * cellSize);
+            Vector3 grav = GravityEventManager.GetGravityVector(n.roomOrientation).normalized;
+            Vector3 upNormal = -grav;
+            Vector3 spawnPos = mid;
+            if (Physics.Raycast(mid, grav, out RaycastHit floorHit, 12f, 1 << 6, QueryTriggerInteraction.Ignore))
+                spawnPos = floorHit.point + upNormal * 0.05f;
+
+            bool isLightRoom = n.archetype != RoomArchetype.Dark && n.noiseIllumination < lightDensity;
+            ManiquiEntidad.Create(spawnPos, maniquiModel, isLightRoom, upNormal, levelParent.transform);
+        }
+        // Nota: MonstruoEntidad y DemonioEntidad NO se generan naturalmente (solo al morir un Maniquí o en eventos Rugido / Infestación)
     }
 
     void SpawnCienpiesPeludo()
@@ -5383,7 +5451,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             population.maxEnemiesInRoom = enemiesPerRoom;
             population.allowSpawn = spawnLegacyEntities && roomEntitiesEnabled && currentLevel > 0
                 && leafNodes[i] != endRoom && rd.archetype != RoomArchetype.SafeRoom
-                && !IsWithinSafeRoomRadius(rd.FloorCenter, 20f);
+                && !IsWithinSafeRoomRadius(rd.FloorCenter, 30f);
             
             // Asignar el contenedor de geometría para culling (permanece bajo levelParent para garantizar colisionadores estáticos sólidos puros)
             rd.geometryContainer = leafNodes[i].geometryContainer;
@@ -5408,10 +5476,14 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 rd.isAlwaysRendered = true;
             }
 
-            // Delimitar visualmente el perímetro exacto de todo cuarto seguro y generar grupo de 5-8 Hadas Madrinas
+            // Delimitar visualmente el perímetro exacto de todo cuarto seguro, plataforma cuadrada sólida y grupo de 5-8 Hadas Madrinas
             if (rd.archetype == RoomArchetype.SafeRoom)
             {
                 DelimitarPerimetroCuartoSeguro(leafNodes[i]);
+                if (leafNodes[i] != startRoom)
+                {
+                    MarkRoomSpecial(leafNodes[i], "SAFE PLATFORM", safeZoneColor);
+                }
                 HadaMadrina.SpawnGroupInRoom(
                     new Vector3(spaceCenter.x, leafNodes[i].floorElevation, spaceCenter.z),
                     leafNodes[i].floorElevation,
@@ -5424,10 +5496,11 @@ public class ProceduralLevelGenerator : MonoBehaviour
             // Ahora, los dead ends normales seguirán siendo terroríficos.
 
             // La decisión de si hay luz ahora usa la capa de Perlin (noiseIllumination)
-            // Zonas con ruido alto (> lightDensity) serán oscuras.
+            // Además, toda habitación dentro de un radio de 30m de una Habitación Segura es luminosa
+            bool nearSafeRoom = IsWithinSafeRoomRadius(spaceCenter, 30f);
             bool hasLight = (leafNodes[i].noiseIllumination < lightDensity);
 
-            if (leafNodes[i].archetype == RoomArchetype.SuperIlluminated || leafNodes[i].archetype == RoomArchetype.SafeRoom) hasLight = true;
+            if (leafNodes[i].archetype == RoomArchetype.SuperIlluminated || leafNodes[i].archetype == RoomArchetype.SafeRoom || nearSafeRoom) hasLight = true;
             else if (leafNodes[i].archetype == RoomArchetype.Dark) hasLight = false;
 
             if (hasLight)
@@ -5437,6 +5510,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 
                 if (leafNodes[i].archetype == RoomArchetype.SuperIlluminated) rd.illuminationLevel = 1.0f;
                 else if (leafNodes[i].archetype == RoomArchetype.SafeRoom) rd.illuminationLevel = 0.85f; // Habitación segura totalmente iluminada
+                else if (nearSafeRoom) rd.illuminationLevel = Mathf.Max(rd.illuminationLevel, 0.72f);
                 
                 // ÚNICA iluminación real de la sala: Entidades Esenciales CuadroDeLuz en el TECHO REAL según roomOrientation
                 Transform lightParent = leafNodes[i].dynamicContainer != null ? leafNodes[i].dynamicContainer.transform : levelParent.transform;
@@ -6133,21 +6207,22 @@ public class ProceduralLevelGenerator : MonoBehaviour
             node.floorElevation + node.roomHeight * 0.5f,
             (r.y + (r.height - 1) / 2f) * cellSize
         );
-        // Colocar el disco marcador exactamente sobre el SUELO REAL de la orientación de la sala
+        // Colocar la plataforma cuadrada sólida exactamente sobre el SUELO REAL de la orientación de la sala
         Vector3 grav = GravityEventManager.GetGravityVector(node.roomOrientation).normalized;
         Vector3 roomUp = -grav;
         float halfSpan = Mathf.Abs(grav.y) > 0.5f
             ? node.roomHeight * 0.5f
             : (Mathf.Abs(grav.x) > 0.5f ? r.width * cellSize * 0.5f : r.height * cellSize * 0.5f);
-        Vector3 floorMarkerPos = roomMid + grav * (halfSpan - 0.06f);
+        Vector3 floorMarkerPos = roomMid + grav * (halfSpan - 0.07f);
         
-        GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        Destroy(marker.GetComponent<Collider>());
+        GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cube);
         marker.transform.position = floorMarkerPos;
         marker.transform.rotation = Quaternion.FromToRotation(Vector3.up, roomUp);
-        marker.transform.localScale = new Vector3(2.4f, 0.05f, 2.4f);
+        marker.transform.localScale = new Vector3(2.5f, 0.14f, 2.5f);
         marker.GetComponent<Renderer>().material.color = col;
         marker.name = label;
+        marker.layer = 6; // Collider sólido en capa 'Room'
+        marker.isStatic = true;
         
         Transform chunkParent = node.dynamicContainer != null ? node.dynamicContainer.transform : levelParent.transform;
         marker.transform.SetParent(chunkParent);

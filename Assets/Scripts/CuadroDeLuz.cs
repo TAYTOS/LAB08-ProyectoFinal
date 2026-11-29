@@ -59,6 +59,8 @@ public class CuadroDeLuz : MonoBehaviour
     private float nextDangerCheck;
     private float nextHuntZapTime;
     private float nextBreedTime;
+    private int ammoCharges = 3;
+    private float nextAmmoRechargeTime;
     private bool hasMigrationTarget;
     private Vector3 migrationTarget;
     private Vector3 stealthTarget;
@@ -261,12 +263,20 @@ public class CuadroDeLuz : MonoBehaviour
                 }
             }
 
-            if (toPrey.sqrMagnitude <= 25f && Time.time >= nextHuntZapTime) // <= 5m: pulso de luz letal
+            // Recargar munición de proyectiles lentamente (no puede lanzar demasiados)
+            if (ammoCharges < 3 && Time.time >= nextAmmoRechargeTime)
             {
-                nextHuntZapTime = Time.time + 0.9f;
-                EnemyHealth preyHp = currentPrey.GetComponent<EnemyHealth>();
-                if (preyHp != null) preyHp.TakeDamage(10f);
-                currentPrey = null;
+                ammoCharges++;
+                nextAmmoRechargeTime = Time.time + 3.8f;
+            }
+
+            if (toPrey.sqrMagnitude <= 81f && Time.time >= nextHuntZapTime && ammoCharges > 0) // <= 9m: disparar proyectil luminoso limitado
+            {
+                nextHuntZapTime = Time.time + 1.4f;
+                ammoCharges--;
+                if (ammoCharges < 3 && nextAmmoRechargeTime < Time.time)
+                    nextAmmoRechargeTime = Time.time + 3.8f;
+                FireLightBoltAt(currentPrey.transform.position);
             }
         }
         // 4. Si está apagado y no en peligro, se mueve despacio por el plano del techo real sin cruzar puertas ni huecos
@@ -413,6 +423,14 @@ public class CuadroDeLuz : MonoBehaviour
         }
     }
 
+    void FireLightBoltAt(Vector3 targetPos)
+    {
+        Vector3 origin = transform.position + inwardNormal * 0.35f;
+        Vector3 dir = (targetPos - origin);
+        if (dir.sqrMagnitude < 0.01f) return;
+        LightBoltProjectile.Spawn(origin, dir.normalized, 14f, 10f, normalLightColor);
+    }
+
     void PickMigrationRoomTarget()
     {
         RoomData[] rooms = FindObjectsByType<RoomData>(FindObjectsSortMode.None);
@@ -527,5 +545,69 @@ public class CuadroDeLuz : MonoBehaviour
             if (panelMaterial.HasProperty("_Color")) panelMaterial.color = baseCol;
             panelMaterial.SetColor("_EmissionColor", emitCol);
         }
+    }
+}
+
+/// <summary>
+/// Proyectil luminoso disparado por los Cuadros de Luz para cazar Ciempiés.
+/// </summary>
+public class LightBoltProjectile : MonoBehaviour
+{
+    private Vector3 direction;
+    private float speed;
+    private float damage;
+    private float destroyAt;
+    private Material mat;
+
+    public static void Spawn(Vector3 origin, Vector3 dir, float speed, float damage, Color color)
+    {
+        GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        orb.name = "CuadroLightBolt";
+        Destroy(orb.GetComponent<Collider>());
+        orb.transform.position = origin;
+        orb.transform.localScale = Vector3.one * 0.22f;
+
+        LightBoltProjectile p = orb.AddComponent<LightBoltProjectile>();
+        p.direction = dir.normalized;
+        p.speed = speed;
+        p.damage = damage;
+        p.destroyAt = Time.time + 2.2f;
+
+        Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+        p.mat = new Material(s);
+        if (p.mat.HasProperty("_BaseColor")) p.mat.SetColor("_BaseColor", color);
+        if (p.mat.HasProperty("_Color")) p.mat.color = color;
+        orb.GetComponent<Renderer>().sharedMaterial = p.mat;
+    }
+
+    void OnDestroy()
+    {
+        if (mat != null) Destroy(mat);
+    }
+
+    void Update()
+    {
+        if (Time.time >= destroyAt) { Destroy(gameObject); return; }
+        float step = speed * Time.deltaTime;
+
+        // Impacto contra Ciempiés (capa 8) o pared (capa 6)
+        if (Physics.SphereCast(transform.position, 0.22f, direction, out RaycastHit hit, step + 0.1f, (1 << 6) | (1 << 8), QueryTriggerInteraction.Collide))
+        {
+            CienpiesEnjambre cienpies = hit.collider.GetComponentInParent<CienpiesEnjambre>();
+            if (cienpies != null)
+            {
+                EnemyHealth hp = cienpies.GetComponent<EnemyHealth>();
+                if (hp != null) hp.TakeDamage(damage, hit.point);
+                Destroy(gameObject);
+                return;
+            }
+            if (hit.collider.gameObject.layer == 6 && !hit.collider.isTrigger)
+            {
+                Destroy(gameObject);
+                return;
+            }
+        }
+
+        transform.position += direction * step;
     }
 }

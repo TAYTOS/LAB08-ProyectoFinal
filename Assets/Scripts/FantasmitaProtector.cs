@@ -17,8 +17,10 @@ public class FantasmitaProtector : MonoBehaviour
     public static readonly List<FantasmitaProtector> ActiveProtectors = new List<FantasmitaProtector>();
 
     [Header("Movimiento y Bucle de Guardia")]
-    public float moveSpeed = 3.2f;
-    public float wanderStrength = 0.85f;
+    public float moveSpeed = 2.4f;
+    public float wanderStrength = 0.9f;
+    public float velocitySmoothness = 2.8f;
+    public float rotationSmoothness = 4.2f;
     public float sisterSwapDistance = 3.5f;
 
     [Header("Orientación y Opacidad Aleatoria (0.2 - 1.0)")]
@@ -42,6 +44,8 @@ public class FantasmitaProtector : MonoBehaviour
     private bool isFullyVisible = true;
     private float currentOpacity = 1f;
     private float targetOpacity = 1f;
+    private Vector3 currentVelocity = Vector3.zero;
+    private float noiseSeed;
     private Renderer[] renderers;
     private readonly List<Material> ghostMaterials = new List<Material>();
     private EnemyHealth health;
@@ -97,6 +101,7 @@ public class FantasmitaProtector : MonoBehaviour
         health.OnDeath += HandleDeathSpawnCorrupted;
 
         isFullyVisible = true;
+        noiseSeed = Random.Range(0f, 500f);
         currentOpacity = maxOpacity;
         targetOpacity = maxOpacity;
         PrepareTransparentMaterials();
@@ -202,30 +207,35 @@ public class FantasmitaProtector : MonoBehaviour
         }
         currentOrientationOffset = Quaternion.Slerp(currentOrientationOffset, targetOrientationOffset, Time.deltaTime * 2.5f);
 
-        // 3. Patrulla en bucle con Wandering suave (atraviesa paredes libremente)
+        // 3. Patrulla en bucle con movimiento dinámico suave tipo pez (Perlin Noise + inercia + rotación fluida)
         if (loopWaypoints.Count > 0)
         {
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
             Vector3 target = loopWaypoints[currentWaypointIndex];
             Vector3 toTarget = target - transform.position;
-            if (toTarget.sqrMagnitude < 1.2f)
+            if (toTarget.sqrMagnitude < 2.25f)
             {
                 currentWaypointIndex = (currentWaypointIndex + 1) % loopWaypoints.Count;
                 target = loopWaypoints[currentWaypointIndex];
                 toTarget = target - transform.position;
             }
 
-            Vector3 wander = new Vector3(
-                Mathf.Sin(Time.time * 1.3f + GetInstanceID() * 0.1f),
-                Mathf.Cos(Time.time * 1.7f + GetInstanceID() * 0.2f) * 0.5f,
-                Mathf.Cos(Time.time * 1.1f + GetInstanceID() * 0.3f)) * wanderStrength;
+            float tt = Time.time * 0.35f;
+            Vector3 swimDrift = new Vector3(
+                Mathf.PerlinNoise(noiseSeed + tt, 1.7f) - 0.5f,
+                (Mathf.PerlinNoise(noiseSeed + tt * 0.85f, 4.9f) - 0.5f) * 0.7f,
+                Mathf.PerlinNoise(noiseSeed + tt, 8.3f) - 0.5f) * (wanderStrength * 1.6f);
 
-            Vector3 moveDir = (toTarget.normalized + wander * 0.35f).normalized;
-            transform.position += moveDir * (moveSpeed * Time.deltaTime);
+            Vector3 desiredDir = (toTarget.normalized + swimDrift * 0.45f).normalized;
+            float glideMod = Mathf.Lerp(0.75f, 1.15f, Mathf.PerlinNoise(noiseSeed + tt * 0.7f, 12.4f));
+            Vector3 targetVel = desiredDir * (moveSpeed * glideMod);
+            currentVelocity = Vector3.Lerp(currentVelocity, targetVel, dt * velocitySmoothness);
+            transform.position += currentVelocity * dt;
 
-            if (moveDir.sqrMagnitude > 0.01f)
+            if (currentVelocity.sqrMagnitude > 0.04f)
             {
-                Quaternion look = Quaternion.LookRotation(moveDir, Vector3.up) * currentOrientationOffset;
-                transform.rotation = Quaternion.Slerp(transform.rotation, look, Time.deltaTime * 4f);
+                Quaternion look = Quaternion.LookRotation(currentVelocity.normalized, Vector3.up) * currentOrientationOffset;
+                transform.rotation = Quaternion.Slerp(transform.rotation, look, dt * rotationSmoothness);
             }
         }
 

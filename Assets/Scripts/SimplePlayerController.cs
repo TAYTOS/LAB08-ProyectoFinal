@@ -76,6 +76,15 @@ public class SimplePlayerController : MonoBehaviour
         shakeTimer = Mathf.Max(shakeTimer, duration);
     }
 
+    public void ApplyExternalPush(Vector3 pushVelocity)
+    {
+        velocity += pushVelocity;
+        if (controller != null && controller.enabled)
+        {
+            controller.Move(pushVelocity * 0.14f);
+        }
+    }
+
     public Vector3 CurrentGravityDirection => gravityDirection;
     public Vector3 CurrentUpDirection => -gravityDirection;
     public bool IsFlashlightOn => flashlight != null && flashlight.enabled;

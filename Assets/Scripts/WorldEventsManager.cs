@@ -179,18 +179,20 @@ public class WorldEventsManager : MonoBehaviour
         switch (type)
         {
             case EntitySpawnEventType.Infestacion:
-                // Llenar de entidades negativas en múltiples salas no seguras
-                int infestCount = Random.Range(5, 9);
-                SpawnFromPool(hostiles, rooms, infestCount, playerT, false);
+                // Infestación: genera Monstruos en zonas oscuras/grandes, Demonios cazadores y Fantasmas Corrompidos
+                SpawnEventMonstruos(rooms, Random.Range(1, 3));
+                SpawnEventDemonios(rooms, Random.Range(1, 3));
+                SpawnEventCorruptedGhosts(rooms, Random.Range(2, 4), playerT, false);
                 if (AnxietyUI.Instance != null)
-                    AnxietyUI.Instance.MostrarNotificacionTrauma("¡EVENTO: INFESTACIÓN! Entidades hostiles invaden el sector.", new Color(1f, 0.25f, 0.25f));
+                    AnxietyUI.Instance.MostrarNotificacionTrauma("¡EVENTO: INFESTACIÓN! Monstruos y Demonios invaden el sector.", new Color(1f, 0.25f, 0.25f));
                 break;
 
             case EntitySpawnEventType.Rugido:
-                // Aparecen pocas entidades, tanto negativas como positivas (incluyendo un grupo de Hadas Madrinas)
-                SpawnFromPool(hostiles, rooms, Random.Range(1, 3), playerT, false);
-                if (positives.Count > 0)
-                    SpawnFromPool(positives, rooms, Random.Range(1, 3), playerT, false);
+                // Rugido: aparecen pocas entidades (Monstruo en zona oscura/grande o Demonio) + positivas (Hadas Madrinas)
+                if (Random.value < 0.55f)
+                    SpawnEventMonstruos(rooms, 1);
+                else
+                    SpawnEventDemonios(rooms, 1);
                 if (rooms.Length > 0)
                 {
                     RoomData fairyRoom = rooms[Random.Range(0, rooms.Length)];
@@ -202,12 +204,98 @@ public class WorldEventsManager : MonoBehaviour
                 break;
 
             case EntitySpawnEventType.Caza:
-                // Aparecen pocas negativas muy cerca del jugador para darle caza
-                int huntCount = Random.Range(2, 4);
-                SpawnFromPool(hostiles, rooms, huntCount, playerT, true);
+                // Caza: aparecen pocas negativas muy cerca del jugador para darle caza
+                SpawnEventCorruptedGhosts(rooms, Random.Range(2, 3), playerT, true);
                 if (AnxietyUI.Instance != null)
                     AnxietyUI.Instance.MostrarNotificacionTrauma("¡EVENTO: CAZA! Entidades hostiles te acechan muy cerca.", new Color(1f, 0.15f, 0.35f));
                 break;
+        }
+    }
+
+    void SpawnEventMonstruos(RoomData[] rooms, int count)
+    {
+        if (ProceduralLevelGenerator.Instance == null || rooms == null) return;
+        GameObject prefab = ProceduralLevelGenerator.Instance.ResolveMonstruoPrefab();
+        List<RoomData> candidates = new List<RoomData>();
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            RoomData r = rooms[i];
+            if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
+            if (ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.MovementBounds.center, 30f)) continue;
+            candidates.Add(r);
+        }
+        if (candidates.Count == 0) return;
+
+        // Priorizar zonas oscuras y gigantescas/grandes
+        candidates.Sort((a, b) =>
+        {
+            float scoreA = a.illuminationLevel * 200f - a.areaSize;
+            float scoreB = b.illuminationLevel * 200f - b.areaSize;
+            return scoreA.CompareTo(scoreB);
+        });
+
+        for (int i = 0; i < Mathf.Min(count, candidates.Count); i++)
+        {
+            RoomData chosen = candidates[i];
+            Vector3 grav = GravityEventManager.GetGravityVector(chosen.roomOrientation).normalized;
+            Vector3 spawnPos = chosen.MovementBounds.center;
+            if (Physics.Raycast(spawnPos, grav, out RaycastHit hit, 14f, 1 << 6, QueryTriggerInteraction.Ignore))
+                spawnPos = hit.point - grav * 0.05f;
+            MonstruoEntidad.Create(spawnPos, prefab, -grav, null);
+        }
+    }
+
+    void SpawnEventDemonios(RoomData[] rooms, int count)
+    {
+        if (ProceduralLevelGenerator.Instance == null || rooms == null) return;
+        GameObject prefab = ProceduralLevelGenerator.Instance.ResolveDemonioPrefab();
+        List<RoomData> candidates = new List<RoomData>();
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            RoomData r = rooms[i];
+            if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
+            if (ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.MovementBounds.center, 30f)) continue;
+            candidates.Add(r);
+        }
+        if (candidates.Count == 0) return;
+
+        for (int i = 0; i < count; i++)
+        {
+            RoomData chosen = candidates[Random.Range(0, candidates.Count)];
+            Vector3 grav = GravityEventManager.GetGravityVector(chosen.roomOrientation).normalized;
+            Vector3 spawnPos = chosen.MovementBounds.center;
+            if (Physics.Raycast(spawnPos, grav, out RaycastHit hit, 14f, 1 << 6, QueryTriggerInteraction.Ignore))
+                spawnPos = hit.point - grav * 0.25f;
+            DemonioEntidad.Create(spawnPos, prefab, -grav, null);
+        }
+    }
+
+    void SpawnEventCorruptedGhosts(RoomData[] rooms, int count, Transform playerT, bool nearPlayer)
+    {
+        if (ProceduralLevelGenerator.Instance == null || rooms == null) return;
+        GameObject prefab = ProceduralLevelGenerator.Instance.ResolveCorruptedGhostPrefab();
+        List<RoomData> candidates = new List<RoomData>();
+        for (int i = 0; i < rooms.Length; i++)
+        {
+            RoomData r = rooms[i];
+            if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
+            if (ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.MovementBounds.center, 30f)) continue;
+            candidates.Add(r);
+        }
+        if (candidates.Count == 0) return;
+
+        if (nearPlayer && playerT != null)
+        {
+            Vector3 pPos = playerT.position;
+            candidates.Sort((a, b) => (a.MovementBounds.center - pPos).sqrMagnitude.CompareTo((b.MovementBounds.center - pPos).sqrMagnitude));
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            RoomData chosen = nearPlayer
+                ? candidates[Mathf.Min(i, Mathf.Min(2, candidates.Count - 1))]
+                : candidates[Random.Range(0, candidates.Count)];
+            FantasmaCorrompido.Create(chosen.MovementBounds.center, prefab, null);
         }
     }
 
@@ -220,7 +308,7 @@ public class WorldEventsManager : MonoBehaviour
         {
             RoomData r = rooms[i];
             if (r == null || r.archetype == RoomArchetype.SafeRoom) continue;
-            if (ProceduralLevelGenerator.Instance != null && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.FloorCenter, 20f)) continue;
+            if (ProceduralLevelGenerator.Instance != null && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(r.FloorCenter, 30f)) continue;
             candidates.Add(r);
         }
         if (candidates.Count == 0) return;

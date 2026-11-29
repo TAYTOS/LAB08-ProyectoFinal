@@ -15,15 +15,24 @@ public class FantasmaCorrompido : MonoBehaviour
     public const string TipoEntidad = "NEGATIVO";
 
     [Header("Comportamiento de Acecho / Caza")]
-    public float stalkSpeed = 3.4f;
+    public float wanderSpeed = 1.9f;
+    public float playerDetectRadius = 15f;
+    public float stalkSpeed = 3.6f;
     public float chaseSpeed = 5.6f;
-    public float fleeSpeed = 8.0f;
+    public float fleeSpeed = 8.2f;
     public float stalkDistance = 6.5f;
     public float sanityDrainRadius = 6.5f;
     public float minSanityDrainPerSecond = 14f;
     public float maxSanityDrainPerSecond = 48f;
     public float closeTerrorRadius = 2.4f;
     public float closeTerrorBurst = 14f;
+    public float protectorAvoidRadius = 9.5f;
+
+    [Header("Visual y Movimiento Suave")]
+    public float targetModelSize = 2.6f;
+    public float modelForwardYawOffset = 180f;
+    public float velocitySmoothness = 3.2f;
+    public float rotationSmoothness = 4.5f;
 
     [Header("Opacidad Espectral (0.2 - 1.0)")]
     [Range(0.2f, 1f)] public float minOpacity = 0.2f;
@@ -36,6 +45,9 @@ public class FantasmaCorrompido : MonoBehaviour
     private float fleeUntil = 0f;
     private float nextCloseTerrorTime = 0f;
     private Vector3 fleeDirection = Vector3.back;
+    private Vector3 currentVelocity = Vector3.zero;
+    private Vector3 homeAnchor;
+    private float noiseSeed;
     private EnemyHealth health;
     private readonly List<Material> ghostMaterials = new List<Material>();
     private float currentOpacity = 0.85f;
@@ -47,7 +59,7 @@ public class FantasmaCorrompido : MonoBehaviour
         {
             root = Instantiate(modelPrefab, spawnPos, Quaternion.identity, parent);
             root.name = "FantasmaCorrompido_Negativo";
-            // Normalizar escala del FBX a ~1.35m para que siempre sea claramente visible independientemente de la escala de importación
+            // Normalizar escala del FBX a ~2.6m para que el Boo sea imponente y claramente visible
             Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
             if (rends != null && rends.Length > 0)
             {
@@ -55,11 +67,11 @@ public class FantasmaCorrompido : MonoBehaviour
                 for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
                 float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (maxDim > 0.001f)
-                    root.transform.localScale *= (1.35f / maxDim);
+                    root.transform.localScale *= (2.6f / maxDim);
             }
             else
             {
-                root.transform.localScale = Vector3.one * 0.75f;
+                root.transform.localScale = Vector3.one * 1.6f;
             }
         }
         else
@@ -93,12 +105,18 @@ public class FantasmaCorrompido : MonoBehaviour
 
     void Awake()
     {
+        noiseSeed = Random.Range(0f, 500f);
+        homeAnchor = transform.position;
         health = GetComponent<EnemyHealth>();
         if (health == null)
         {
             health = gameObject.AddComponent<EnemyHealth>();
-            health.maxHealth = 100f;
+            health.maxHealth = 20f;
             health.alturaBarra = 1.6f;
+        }
+        else
+        {
+            health.maxHealth = 20f;
         }
         PrepareTransparentMaterials();
     }
@@ -185,15 +203,49 @@ public class FantasmaCorrompido : MonoBehaviour
         currentOpacity = Mathf.MoveTowards(currentOpacity, Mathf.Clamp(targetAlpha, minOpacity, maxOpacity), Time.deltaTime * 1.4f);
         ApplyOpacity(currentOpacity);
 
-        // 3. Movimiento libre 3D (sin gravedad, atraviesa paredes)
+        // 3. Movimiento libre 3D suave con inercia (sin gravedad, atraviesa paredes, escapa de linterna y FantasmitaProtector)
+        Vector3 upRef = spc.CurrentUpDirection;
         Vector3 desiredDir = Vector3.zero;
         float speed = stalkSpeed;
 
-        if (Time.time < fleeUntil)
+        // Comprobar si hay un FantasmitaProtector cerca -> escapar de él
+        Vector3 awayFromProtector = Vector3.zero;
+        float protSq = protectorAvoidRadius * protectorAvoidRadius;
+        for (int i = 0; i < FantasmitaProtector.ActiveProtectors.Count; i++)
+        {
+            FantasmitaProtector p = FantasmitaProtector.ActiveProtectors[i];
+            if (p == null) continue;
+            Vector3 diff = transform.position - p.transform.position;
+            if (diff.sqrMagnitude < protSq && diff.sqrMagnitude > 0.001f)
+            {
+                awayFromProtector += diff.normalized;
+            }
+        }
+
+        if (awayFromProtector.sqrMagnitude > 0.01f)
+        {
+            desiredDir = awayFromProtector.normalized;
+            speed = fleeSpeed * 0.9f;
+        }
+        else if (Time.time < fleeUntil)
         {
             // Escapa de la luz de la linterna
-            desiredDir = (fleeDirection + Vector3.up * 0.25f).normalized;
+            desiredDir = (fleeDirection + upRef * 0.25f).normalized;
             speed = fleeSpeed;
+        }
+        else if (dist > playerDetectRadius)
+        {
+            // Jugador lejos: deambular suavemente como un pez a velocidad reducida alrededor de su zona
+            float tt = Time.time * 0.28f;
+            Vector3 swimDir = new Vector3(
+                Mathf.PerlinNoise(noiseSeed + tt, 2.1f) - 0.5f,
+                (Mathf.PerlinNoise(noiseSeed + tt * 0.8f, 5.7f) - 0.5f) * 0.65f,
+                Mathf.PerlinNoise(noiseSeed + tt, 9.3f) - 0.5f);
+            Vector3 toHome = homeAnchor - transform.position;
+            if (toHome.sqrMagnitude > 144f) // > 12m de su zona: curvar suavemente de regreso
+                swimDir += toHome.normalized * 0.55f;
+            desiredDir = swimDir.sqrMagnitude > 0.001f ? swimDir.normalized : Vector3.forward;
+            speed = wanderSpeed;
         }
         else
         {
@@ -207,33 +259,45 @@ public class FantasmaCorrompido : MonoBehaviour
             else
             {
                 // Lo acecha a una distancia segura, orbitando suavemente en la oscuridad
+                Vector3 toPlayerNorm = dist > 0.01f ? toPlayer / dist : Vector3.forward;
+                Vector3 tangent = Vector3.Cross(upRef, toPlayerNorm);
+                if (tangent.sqrMagnitude < 0.01f) tangent = Vector3.Cross(Vector3.right, toPlayerNorm);
+                tangent.Normalize();
+
                 if (dist > stalkDistance + 1.0f)
                 {
-                    desiredDir = toPlayer / dist;
+                    desiredDir = (toPlayerNorm * 0.85f + tangent * 0.35f).normalized;
                 }
                 else if (dist < stalkDistance - 1.2f)
                 {
-                    desiredDir = -toPlayer / Mathf.Max(0.01f, dist);
+                    desiredDir = (-toPlayerNorm * 0.8f + tangent * 0.45f).normalized;
                 }
                 else
                 {
-                    // Orbitar lateralmente acechando
-                    Vector3 tangent = Vector3.Cross(Vector3.up, toPlayer.normalized).normalized;
                     desiredDir = tangent;
                 }
                 speed = stalkSpeed;
             }
         }
 
-        // Flotación espectral
-        Vector3 bob = Vector3.up * (Mathf.Sin(Time.time * 2.6f + GetInstanceID() * 0.17f) * 0.35f);
-        transform.position += (desiredDir * speed + bob) * Time.deltaTime;
+        // Deriva orgánica suave con Perlin Noise + velocidad interpolada con inercia
+        float dt = Mathf.Min(Time.deltaTime, 0.05f);
+        float t = Time.time;
+        Vector3 organicDrift = new Vector3(
+            Mathf.PerlinNoise(noiseSeed + t * 0.45f, 1.3f) - 0.5f,
+            Mathf.PerlinNoise(noiseSeed + t * 0.55f, 4.7f) - 0.5f,
+            Mathf.PerlinNoise(noiseSeed + t * 0.40f, 8.9f) - 0.5f) * 1.15f;
 
-        if (toPlayer.sqrMagnitude > 0.01f)
+        Vector3 targetVelocity = desiredDir * speed + organicDrift;
+        currentVelocity = Vector3.Lerp(currentVelocity, targetVelocity, dt * velocitySmoothness);
+        transform.position += currentVelocity * dt;
+
+        // Mirar suavemente en la dirección real de movimiento (corrigiendo el frente del FBX con modelForwardYawOffset)
+        Vector3 lookDir = currentVelocity.sqrMagnitude > 0.08f ? currentVelocity.normalized : toPlayer.normalized;
+        if (lookDir.sqrMagnitude > 0.001f)
         {
-            Vector3 lookDir = Time.time < fleeUntil ? desiredDir : toPlayer.normalized;
-            if (lookDir.sqrMagnitude > 0.001f)
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookDir), Time.deltaTime * 6f);
+            Quaternion targetRot = Quaternion.LookRotation(lookDir, upRef) * Quaternion.Euler(0f, modelForwardYawOffset, 0f);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, dt * rotationSmoothness);
         }
     }
 
