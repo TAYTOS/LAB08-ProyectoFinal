@@ -547,10 +547,12 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     void ConfigurarEntornoOscuro()
     {
-        // 1. Iluminación ambiental cálida tenue estilo Backrooms (evita oscuridad de barro negro absoluto)
+        // 1. Oscuridad ambiental real para que los cuartos sin foco sean genuinamente oscuros
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        Color ambientMurk = new Color(0.16f, 0.15f, 0.11f);
+        Color ambientMurk = new Color(0.014f, 0.013f, 0.012f);
         RenderSettings.ambientLight = ambientMurk;
+        RenderSettings.ambientIntensity = 0.25f;
+        RenderSettings.reflectionIntensity = 0f;
         RenderSettings.skybox = null; // Quitar el material del cielo
 
         // 2. Apagar cualquier Luz Direccional (El Sol de Unity)
@@ -5809,11 +5811,11 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 bool isSafe = leafNodes[i].archetype == RoomArchetype.SafeRoom;
                 bool isHighLight = leafNodes[i].archetype == RoomArchetype.SuperIlluminated || rd.illuminationLevel >= 0.85f;
                 float heightIntensityBoost = Mathf.Lerp(1.0f, 1.55f, Mathf.InverseLerp(7f, 20f, ceilingToFloorDist));
-                // Curva pronunciada: mínimo muy tenue (0.3), promedio en 1.5 (lum=0.5), conservando picos máximos (38 / 48)
-                float lumCurved = Mathf.Pow(Mathf.Clamp01(rd.illuminationLevel), 4.97f);
+                // Curva equilibrada para oscuridad ambiental real: mínimo 1.2, promedio ~7.5 (lum=0.5), picos máximos 38 / 48
+                float lumCurved = Mathf.Pow(Mathf.Clamp01(rd.illuminationLevel), 2.55f);
                 float cuadroIntensity = (leafNodes[i].archetype == RoomArchetype.SuperIlluminated
                     ? 48f
-                    : (isSafe ? 10f : Mathf.Lerp(0.3f, 38f, lumCurved))) * heightIntensityBoost;
+                    : (isSafe ? 18f : Mathf.Lerp(1.2f, 38f, lumCurved))) * heightIntensityBoost;
                 Color? cuadroColor = isSafe ? new Color(0.74f, 1f, 0.9f) : (Color?)null;
 
                 Bounds roomVolBounds = new Bounds(
@@ -7029,6 +7031,78 @@ public class ProceduralLevelGenerator : MonoBehaviour
         int l = Mathf.Clamp(layer, 0, gridPorLayer.GetLength(0) - 1);
         if (x < 0 || x >= mapWidth || z < 0 || z >= mapDepth) return CellType.Empty;
         return gridPorLayer[l, x, z];
+    }
+
+    public bool TryGetStartRoomData(out RoomData startRoomData)
+    {
+        startRoomData = null;
+        if (startRoom == null || allRoomData == null) return false;
+        for (int i = 0; i < allRoomData.Count; i++)
+        {
+            RoomData rd = allRoomData[i];
+            if (rd != null && rd.geometryContainer == startRoom.geometryContainer)
+            {
+                startRoomData = rd;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool TryGetNextRoomTowardStart(RoomData fromRoom, out RoomData nextRoom)
+    {
+        nextRoom = null;
+        if (fromRoom == null || startRoom == null || leafNodes == null || allRoomData == null) return false;
+
+        BSPNode fromNode = null;
+        for (int i = 0; i < leafNodes.Count; i++)
+        {
+            if (leafNodes[i] != null && leafNodes[i].geometryContainer == fromRoom.geometryContainer)
+            {
+                fromNode = leafNodes[i];
+                break;
+            }
+        }
+        if (fromNode == null || fromNode == startRoom) return false;
+
+        // BFS desde startRoom hasta fromNode para encontrar el paso más corto de regreso
+        Dictionary<BSPNode, BSPNode> cameFrom = new Dictionary<BSPNode, BSPNode>();
+        Queue<BSPNode> q = new Queue<BSPNode>();
+        cameFrom[startRoom] = null;
+        q.Enqueue(startRoom);
+        bool useIso = usarGeneracion3DIsotropica && voxelGrid != null;
+
+        while (q.Count > 0)
+        {
+            BSPNode cur = q.Dequeue();
+            if (cur == fromNode) break;
+
+            for (int i = 0; i < leafNodes.Count; i++)
+            {
+                BSPNode other = leafNodes[i];
+                if (other == null || cameFrom.ContainsKey(other)) continue;
+                bool connected = useIso && cur.hasRoom3D && other.hasRoom3D
+                    ? HasDoorBetween3D(cur, other)
+                    : (cur.treeChildren.Contains(other) || other.treeChildren.Contains(cur));
+                if (connected)
+                {
+                    cameFrom[other] = cur;
+                    q.Enqueue(other);
+                }
+            }
+        }
+
+        if (!cameFrom.TryGetValue(fromNode, out BSPNode nextNode) || nextNode == null) return false;
+        for (int i = 0; i < allRoomData.Count; i++)
+        {
+            RoomData rd = allRoomData[i];
+            if (rd != null && rd.geometryContainer == nextNode.geometryContainer)
+            {
+                nextRoom = rd;
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

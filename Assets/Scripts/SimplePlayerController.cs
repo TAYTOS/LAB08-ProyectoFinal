@@ -7,12 +7,13 @@ public class SimplePlayerController : MonoBehaviour
     [Header("Movimiento")]
     public float walkSpeed = 5f;
     public float sprintSpeed = 8f;
-    public float gravity = -22f;
+    public float gravity = -30f;
 
     [Header("Salto y Físicas")]
-    public float jumpHeight = 2.4f;
-    public float coyoteTime = 0.2f;
-    public float jumpBufferTime = 0.18f;
+    public float jumpHeight = 1.65f;
+    public float fallGravityMultiplier = 1.65f;
+    public float coyoteTime = 0.16f;
+    public float jumpBufferTime = 0.16f;
     public LayerMask groundCheckLayers = ~0;
 
     [Header("Escalada en Pared")]
@@ -522,10 +523,12 @@ public class SimplePlayerController : MonoBehaviour
             IsClimbing = false;
         }
 
-        // Ejecutar salto en la dirección opuesta a la gravedad activa
+        // Ejecutar salto en la dirección opuesta a la gravedad activa (gravedad firme + caída pesada, sin efecto lunar)
+        float effectiveGrav = Mathf.Max(28f, gravMag);
+        float effectiveJumpH = Mathf.Clamp(jumpHeight, 1.1f, 1.85f);
         if (jumpBufferCounter > 0f && coyoteCounter > 0f && !isJumping)
         {
-            velocity = upDir * Mathf.Sqrt(jumpHeight * 2f * gravMag);
+            velocity = upDir * Mathf.Sqrt(effectiveJumpH * 2f * effectiveGrav);
             jumpBufferCounter = 0f;
             coyoteCounter = 0f;
             isJumping = true;
@@ -533,15 +536,26 @@ public class SimplePlayerController : MonoBehaviour
 
         // Salto variable: al soltar la tecla mientras sube rápido, se reduce manteniendo altura mínima segura
         bool jumpReleased = (Keyboard.current != null && Keyboard.current.spaceKey.wasReleasedThisFrame) || Input.GetKeyUp(KeyCode.Space);
-        float minJumpVelocity = Mathf.Sqrt(1.1f * 2f * gravMag);
+        float minJumpVelocity = Mathf.Sqrt(0.85f * 2f * effectiveGrav);
         float currentUpSpeed = Vector3.Dot(velocity, upDir);
         if (jumpReleased && currentUpSpeed > minJumpVelocity && isJumping)
         {
             velocity = upDir * minJumpVelocity;
         }
 
-        // Aplicar gravedad en la dirección activa
-        velocity += gravityDirection * (gravMag * Time.deltaTime);
+        // Aplicar gravedad en la dirección activa (más pesada al caer para eliminar sensación de baja gravedad)
+        bool isFalling = Vector3.Dot(velocity, gravityDirection) > 0f;
+        float appliedGrav = isFalling ? effectiveGrav * fallGravityMultiplier : effectiveGrav;
+        velocity += gravityDirection * (appliedGrav * Time.deltaTime);
+
+        // Amortiguar componente lateral de empujes externos (evita flotar/patinar eternamente tras un golpe)
+        Vector3 lateralVel = Vector3.ProjectOnPlane(velocity, gravityDirection);
+        if (lateralVel.sqrMagnitude > 0.001f)
+        {
+            float drag = isGrounded ? 10f : 3.2f;
+            Vector3 dampedLat = Vector3.Lerp(lateralVel, Vector3.zero, drag * Time.deltaTime);
+            velocity = (velocity - lateralVel) + dampedLat;
+        }
         float preMoveFallSpeed = Vector3.Dot(velocity, gravityDirection);
 
         // Unificar movimiento horizontal (en el plano de la gravedad actual) y vertical en una sola llamada

@@ -24,10 +24,10 @@ public class DemonioEntidad : MonoBehaviour
     public float attackRange = 2.4f;
     public float attackCooldown = 1.4f;
     public float strongPushForce = 40f;
-    public float attackAnxiety = 22f;
+    public float attackAnxiety = 32f;
     public float surfaceOffset = 0.25f;
-    [Tooltip("Ajuste fino de orientación del FBX (mounstro_caminar.fbx viene invertido 180° en Z).")]
-    public Vector3 modelRotationOffsetEuler = new Vector3(0f, 0f, 180f);
+    [Tooltip("Ajuste fino de orientación del FBX (mounstro_caminar.fbx en 4 patas: patas al suelo, lomo arriba, cabeza al frente).")]
+    public Vector3 modelRotationOffsetEuler = new Vector3(-90f, 0f, 0f);
     public AnimationClip embeddedWalkClip;
 
     private EnemyHealth health;
@@ -47,7 +47,7 @@ public class DemonioEntidad : MonoBehaviour
     public static DemonioEntidad Create(Vector3 spawnPos, GameObject modelPrefab, Vector3 initialUpNormal, Transform parent = null)
     {
         Vector3 normal = initialUpNormal.sqrMagnitude > 0.01f ? initialUpNormal.normalized : Vector3.up;
-        Quaternion initRot = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.Euler(0f, 0f, 180f);
+        Quaternion initRot = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.Euler(-90f, 0f, 0f);
 
         GameObject root;
         if (modelPrefab != null)
@@ -217,11 +217,13 @@ public class DemonioEntidad : MonoBehaviour
                 animPlayable.SetTime(0.0);
         }
 
-        // 2. Priorizar y dar caza al jugador proyectando hacia la superficie actual (piso, pared o techo)
+        // 2. Priorizar y dar caza al jugador con Flocking de manada (separación + alineación + cohesión)
         Vector3 toPlayer = spc.transform.position - transform.position;
         float dist = toPlayer.magnitude;
 
-        Vector3 tangentToPlayer = Vector3.ProjectOnPlane(toPlayer, surfaceNormal);
+        Vector3 flockSteer = ComputeHunterFlocking();
+        Vector3 combinedDir = toPlayer.normalized + flockSteer * 0.65f;
+        Vector3 tangentToPlayer = Vector3.ProjectOnPlane(combinedDir, surfaceNormal);
         if (tangentToPlayer.sqrMagnitude > 0.01f)
         {
             moveDir = Vector3.Slerp(moveDir, tangentToPlayer.normalized, dt * 4.5f).normalized;
@@ -318,5 +320,37 @@ public class DemonioEntidad : MonoBehaviour
         {
             transform.position = nextPos;
         }
+    }
+
+    Vector3 ComputeHunterFlocking()
+    {
+        Vector3 pos = transform.position;
+        Vector3 sep = Vector3.zero, align = Vector3.zero, coh = Vector3.zero;
+        int neighbors = 0;
+        const float neighSq = 18f * 18f;
+        const float sepSq = 3.6f * 3.6f;
+
+        for (int i = 0; i < ActiveDemonios.Count; i++)
+        {
+            DemonioEntidad other = ActiveDemonios[i];
+            if (other == null || other == this) continue;
+            Vector3 diff = pos - other.transform.position;
+            float dSq = diff.sqrMagnitude;
+            if (dSq > neighSq || dSq < 0.0001f) continue;
+
+            neighbors++;
+            align += other.moveDir;
+            coh += other.transform.position;
+            if (dSq < sepSq)
+            {
+                float d = Mathf.Sqrt(dSq);
+                sep += (diff / d) * (1f - d / 3.6f) * 2.4f;
+            }
+        }
+        if (neighbors == 0) return Vector3.zero;
+        Vector3 cohDir = ((coh / neighbors) - pos);
+        Vector3 alignDir = align / neighbors;
+        return sep + (alignDir.sqrMagnitude > 0.01f ? alignDir.normalized * 0.7f : Vector3.zero)
+            + (cohDir.sqrMagnitude > 1f ? cohDir.normalized * 0.45f : Vector3.zero);
     }
 }

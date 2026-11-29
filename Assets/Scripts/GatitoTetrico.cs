@@ -40,7 +40,7 @@ public class GatitoTetrico : MonoBehaviour
     public float shrinkSpeed = 0.65f;
     public float attackRange = 2.1f;
     public float attackCooldown = 1.5f;
-    public float playerAttackAnxiety = 14f;
+    public float playerAttackAnxiety = 20f;
     public float fairyAttackAnxiety = 48f;
 
     public bool IsHostile { get; private set; }

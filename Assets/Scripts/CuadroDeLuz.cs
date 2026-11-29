@@ -66,6 +66,7 @@ public class CuadroDeLuz : MonoBehaviour
     private Vector3 stealthTarget;
     private CienpiesEnjambre currentPrey;
     private Vector3 cienpiesThreatCenter;
+    private bool isOccludedFromPlayer;
 
     public static CuadroDeLuz Create(
         Vector3 ceilingPos, Vector3 panelScale, Bounds roomCeilingBounds, Transform parent,
@@ -207,15 +208,26 @@ public class CuadroDeLuz : MonoBehaviour
             }
         }
 
-        // 1. Evaluar sensación de peligro y sombras dinámicas por cercanía (evita que la luz traspase muros a salas oscuras)
+        // 1. Evaluar sensación de peligro, oclusión detrás de muros y sombras dinámicas por cercanía
         if (Time.time >= nextDangerCheck)
         {
             nextDangerCheck = Time.time + dangerCheckInterval;
             EvaluateDanger();
             if (fixtureLight != null && SimplePlayerController.Instance != null)
             {
-                bool close = (SimplePlayerController.Instance.transform.position - transform.position).sqrMagnitude <= 110f; // ~10.5m
-                fixtureLight.shadows = close ? LightShadows.Hard : LightShadows.None;
+                Vector3 playerEye = SimplePlayerController.Instance.transform.position + SimplePlayerController.Instance.CurrentUpDirection * 0.65f;
+                Vector3 lightPos = fixtureLight.transform.position;
+                float distSq = (playerEye - lightPos).sqrMagnitude;
+
+                bool inSameRoom = hasBounds && roomBounds.Contains(playerEye);
+                bool hasDirectSight = inSameRoom
+                    || !Physics.Linecast(playerEye, lightPos, 1 << 6, QueryTriggerInteraction.Ignore)
+                    || (hasBounds && !Physics.Linecast(playerEye, roomBounds.center, 1 << 6, QueryTriggerInteraction.Ignore));
+
+                // Si el foco está completamente detrás de muros (sin línea de visión ni a su sala), apagar su Light para no filtrar luz a cuartos oscuros
+                isOccludedFromPlayer = !hasDirectSight;
+                fixtureLight.enabled = IsLit && !isOccludedFromPlayer;
+                fixtureLight.shadows = (!isOccludedFromPlayer && distSq <= 196f) ? LightShadows.Hard : LightShadows.None;
             }
         }
 
@@ -534,7 +546,7 @@ public class CuadroDeLuz : MonoBehaviour
     {
         if (fixtureLight != null)
         {
-            fixtureLight.enabled = IsLit;
+            fixtureLight.enabled = IsLit && !isOccludedFromPlayer;
             fixtureLight.color = IsInDanger ? dangerLightColor : normalLightColor;
             fixtureLight.intensity = normalIntensity;
         }

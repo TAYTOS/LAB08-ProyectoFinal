@@ -26,7 +26,7 @@ public class FantasmaCorrompido : MonoBehaviour
     public float minSanityDrainPerSecond = 14f;
     public float maxSanityDrainPerSecond = 48f;
     public float closeTerrorRadius = 2.4f;
-    public float closeTerrorBurst = 14f;
+    public float closeTerrorBurst = 22f;
     public float protectorAvoidRadius = 9.5f;
 
     [Header("Visual y Movimiento Suave")]
@@ -51,6 +51,9 @@ public class FantasmaCorrompido : MonoBehaviour
     private float noiseSeed;
     private EnemyHealth health;
     private readonly List<Material> ghostMaterials = new List<Material>();
+    private Light malignGlowLight;
+    private Transform malignAuraOrb;
+    private Material malignAuraMat;
     private float currentOpacity = 0.85f;
 
     public static FantasmaCorrompido Create(Vector3 spawnPos, GameObject modelPrefab, Transform parent)
@@ -135,6 +138,7 @@ public class FantasmaCorrompido : MonoBehaviour
     void OnDestroy()
     {
         ActiveCorrupted.Remove(this);
+        if (malignAuraMat != null) Destroy(malignAuraMat);
     }
 
     void PrepareTransparentMaterials()
@@ -152,13 +156,58 @@ public class FantasmaCorrompido : MonoBehaviour
                 Material mat = mats[m];
                 if (mat == null) continue;
                 FantasmitaProtector.ConfigureMaterialTransparent(mat);
+                mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                    mat.SetColor("_EmissionColor", new Color(0.85f, 0.08f, 0.18f) * 0.6f);
                 ghostMaterials.Add(mat);
             }
+        }
+
+        if (malignGlowLight == null)
+        {
+            GameObject lObj = new GameObject("CorruptedMalignLight");
+            lObj.transform.SetParent(transform, false);
+            lObj.transform.localPosition = Vector3.zero;
+            malignGlowLight = lObj.AddComponent<Light>();
+            malignGlowLight.type = LightType.Point;
+            malignGlowLight.shadows = LightShadows.None;
+            malignGlowLight.color = new Color(0.95f, 0.10f, 0.22f);
+            malignGlowLight.range = 6.5f;
+            malignGlowLight.intensity = 1.5f;
+        }
+
+        if (malignAuraOrb == null)
+        {
+            GameObject aura = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            aura.name = "CorruptedMalignAura";
+            Destroy(aura.GetComponent<Collider>());
+            aura.transform.SetParent(transform, false);
+            aura.transform.localPosition = Vector3.zero;
+            // Compensar la escala del padre para un halo proporcionado alrededor del fantasma
+            float invScale = transform.localScale.x > 0.001f ? (1f / transform.localScale.x) : 1f;
+            aura.transform.localScale = Vector3.one * (2.6f * invScale);
+            Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            malignAuraMat = new Material(s);
+            FantasmitaProtector.ConfigureMaterialTransparent(malignAuraMat);
+            Color auraCol = new Color(0.32f, 0.02f, 0.14f, 0.18f);
+            if (malignAuraMat.HasProperty("_BaseColor")) malignAuraMat.SetColor("_BaseColor", auraCol);
+            if (malignAuraMat.HasProperty("_Color")) malignAuraMat.color = auraCol;
+            aura.GetComponent<Renderer>().sharedMaterial = malignAuraMat;
+            malignAuraOrb = aura.transform;
         }
     }
 
     void ApplyOpacity(float alpha)
     {
+        float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 2.8f + noiseSeed);
+        if (malignGlowLight != null)
+            malignGlowLight.intensity = Mathf.Lerp(0.6f, 1.75f, alpha) * pulse;
+        if (malignAuraMat != null)
+        {
+            Color auraCol = new Color(0.34f, 0.02f, 0.14f, Mathf.Lerp(0.08f, 0.22f, alpha) * pulse);
+            if (malignAuraMat.HasProperty("_BaseColor")) malignAuraMat.SetColor("_BaseColor", auraCol);
+            if (malignAuraMat.HasProperty("_Color")) malignAuraMat.color = auraCol;
+        }
         for (int i = 0; i < ghostMaterials.Count; i++)
         {
             Material mat = ghostMaterials[i];
@@ -307,6 +356,11 @@ public class FantasmaCorrompido : MonoBehaviour
             Mathf.PerlinNoise(noiseSeed + t * 0.55f, 4.7f) - 0.5f,
             Mathf.PerlinNoise(noiseSeed + t * 0.40f, 8.9f) - 0.5f) * 1.15f;
 
+        // Flocking entre Fantasmas Corrompidos cazadores (rodear sin encimarse + coordinación de grupo)
+        Vector3 flockSteer = ComputeCorruptedFlocking();
+        if (flockSteer.sqrMagnitude > 0.001f && Time.time >= fleeUntil)
+            desiredDir = (desiredDir + flockSteer * 0.55f).normalized;
+
         Vector3 targetVelocity = desiredDir * speed + organicDrift;
         currentVelocity = Vector3.Lerp(currentVelocity, targetVelocity, dt * velocitySmoothness);
         transform.position += currentVelocity * dt;
@@ -329,5 +383,37 @@ public class FantasmaCorrompido : MonoBehaviour
         if (dist > flashlightDetectRange || dist < 0.01f) return false;
         float angle = Vector3.Angle(f.forward, toGhost / dist);
         return angle <= flashlightConeAngle;
+    }
+
+    Vector3 ComputeCorruptedFlocking()
+    {
+        Vector3 pos = transform.position;
+        Vector3 sep = Vector3.zero, align = Vector3.zero, coh = Vector3.zero;
+        int neighbors = 0;
+        const float neighSq = 18f * 18f;
+        const float sepSq = 4.0f * 4.0f;
+
+        for (int i = 0; i < ActiveCorrupted.Count; i++)
+        {
+            FantasmaCorrompido other = ActiveCorrupted[i];
+            if (other == null || other == this) continue;
+            Vector3 diff = pos - other.transform.position;
+            float dSq = diff.sqrMagnitude;
+            if (dSq > neighSq || dSq < 0.0001f) continue;
+
+            neighbors++;
+            align += other.currentVelocity;
+            coh += other.transform.position;
+            if (dSq < sepSq)
+            {
+                float d = Mathf.Sqrt(dSq);
+                sep += (diff / d) * (1f - d / 4.0f) * 2.2f;
+            }
+        }
+        if (neighbors == 0) return Vector3.zero;
+        Vector3 cohDir = (coh / neighbors) - pos;
+        Vector3 alignDir = align / neighbors;
+        return sep + (alignDir.sqrMagnitude > 0.01f ? alignDir.normalized * 0.6f : Vector3.zero)
+            + (cohDir.sqrMagnitude > 1f ? cohDir.normalized * 0.4f : Vector3.zero);
     }
 }

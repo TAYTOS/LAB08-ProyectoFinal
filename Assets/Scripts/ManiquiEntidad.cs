@@ -21,7 +21,7 @@ public class ManiquiEntidad : MonoBehaviour
     public float shootCooldown = 2.4f;
     public float projectileSpeed = 13f;
     public float projectileDamageToEntities = 18f;
-    public float projectileAnxietyToPlayer = 12f;
+    public float projectileAnxietyToPlayer = 18f;
 
     [Header("Aislamiento Social (Transformación en Monstruo)")]
     public float isolationRadius = 16f;

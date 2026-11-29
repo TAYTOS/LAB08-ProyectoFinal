@@ -24,7 +24,10 @@ public class CreditsMenuUI : MonoBehaviour
         "Luigi Doll HD — Jared64, Sketchfab, CC BY.\n" +
         "Hairy Monster Centipede Coming Back — Thor5ten, Sketchfab.\n" +
         "Otros modelos: fuente y licencia pendientes en el proyecto.\n\n" +
-        "La lista de fuentes y licencias también está en Assets/THIRD_PARTY_CREDITS.md.";
+        "LICENCIA DEL JUEGO Y CÓDIGO\n" +
+        "© 2026 — Creative Commons CC BY-NC-ND 4.0 · Todos los derechos reservados.\n" +
+        "Prohibida su distribución, modificación, adaptación y explotación comercial sin autorización.\n" +
+        "Licencia completa en LICENSE · Atribuciones de terceros en Assets/THIRD_PARTY_CREDITS.md.";
 
     public static void Show()
     {
@@ -64,24 +67,24 @@ public class CreditsMenuUI : MonoBehaviour
         OptionsMenuUI.Stretch(backdrop);
         backdrop.gameObject.AddComponent<Image>().color = new Color(0.008f, 0.018f, 0.027f, 0.93f);
 
-        RectTransform card = OptionsMenuUI.CreateRect("Panel de créditos", backdrop, Vector2.zero, new Vector2(780f, 440f));
+        RectTransform card = OptionsMenuUI.CreateRect("Panel de créditos", backdrop, Vector2.zero, new Vector2(820f, 540f));
         card.gameObject.AddComponent<Image>().color = new Color(0.045f, 0.075f, 0.095f, 1f);
         Outline outline = card.gameObject.AddComponent<Outline>();
         outline.effectColor = new Color(0.22f, 0.65f, 0.61f, 0.62f);
         outline.effectDistance = new Vector2(2f, -2f);
 
-        Text title = OptionsMenuUI.CreateText(card, "Título", "CRÉDITOS", new Vector2(0f, 185f),
-            new Vector2(700f, 42f), 28, TextAnchor.MiddleCenter);
+        Text title = OptionsMenuUI.CreateText(card, "Título", "CRÉDITOS", new Vector2(0f, 232f),
+            new Vector2(740f, 42f), 28, TextAnchor.MiddleCenter);
         title.fontStyle = FontStyle.Bold;
         title.color = new Color(0.62f, 0.94f, 0.85f);
-        Text credits = OptionsMenuUI.CreateText(card, "Fuentes", CreditsText, new Vector2(0f, -4f),
-            new Vector2(700f, 315f), 15, TextAnchor.UpperLeft);
+        Text credits = OptionsMenuUI.CreateText(card, "Fuentes", CreditsText, new Vector2(0f, -2f),
+            new Vector2(740f, 395f), 14, TextAnchor.UpperLeft);
         credits.horizontalOverflow = HorizontalWrapMode.Wrap;
         credits.verticalOverflow = VerticalWrapMode.Truncate;
         credits.lineSpacing = 1.12f;
         credits.color = new Color(0.88f, 0.92f, 0.93f);
 
-        OptionsMenuUI.CreateButton(card, "Cerrar créditos", "Volver", new Vector2(0f, -187f),
+        OptionsMenuUI.CreateButton(card, "Cerrar créditos", "Volver", new Vector2(0f, -234f),
             new Vector2(220f, 40f), Close);
     }
 }

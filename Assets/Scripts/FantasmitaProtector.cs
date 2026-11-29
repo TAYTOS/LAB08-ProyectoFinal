@@ -52,6 +52,7 @@ public class FantasmitaProtector : MonoBehaviour
     private float noiseSeed;
     private Renderer[] renderers;
     private readonly List<Material> ghostMaterials = new List<Material>();
+    private Light allyGlowLight;
     private EnemyHealth health;
     private bool spawnedCorruptedOnDeath = false;
 
@@ -375,8 +376,24 @@ public class FantasmitaProtector : MonoBehaviour
                 Material mat = mats[m];
                 if (mat == null) continue;
                 ConfigureMaterialTransparent(mat);
+                mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                    mat.SetColor("_EmissionColor", new Color(0.42f, 0.86f, 1.0f) * 0.65f);
                 ghostMaterials.Add(mat);
             }
+        }
+
+        if (allyGlowLight == null)
+        {
+            GameObject lObj = new GameObject("ProtectorAllyLight");
+            lObj.transform.SetParent(transform, false);
+            lObj.transform.localPosition = Vector3.zero;
+            allyGlowLight = lObj.AddComponent<Light>();
+            allyGlowLight.type = LightType.Point;
+            allyGlowLight.shadows = LightShadows.None;
+            allyGlowLight.color = new Color(0.58f, 0.94f, 1.0f);
+            allyGlowLight.range = 7.0f;
+            allyGlowLight.intensity = 1.6f;
         }
     }
 
@@ -397,6 +414,8 @@ public class FantasmitaProtector : MonoBehaviour
 
     void ApplyOpacity(float alpha)
     {
+        if (allyGlowLight != null)
+            allyGlowLight.intensity = Mathf.Lerp(0.55f, 1.85f, alpha);
         for (int i = 0; i < ghostMaterials.Count; i++)
         {
             Material mat = ghostMaterials[i];
