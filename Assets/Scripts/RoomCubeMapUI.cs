@@ -7,7 +7,7 @@ using UnityEngine.UI;
 /// Muestra un cubo 3D holográfico gemelo de la habitación actual en el HUD:
 /// - Dibuja el contorno 3D de la sala con sus proporciones reales.
 /// - Marca todas las entradas/salidas reales en sus 6 caras (puertas en verde, conexiones verticales en naranja).
-/// - Resalta la cara de suelo según la orientación de la sala y rota en tiempo real con la cámara y gravedad del jugador.
+/// - Resalta la cara de suelo según la orientación de la sala; el mapa no gira al mover la cámara.
 /// </summary>
 public class RoomCubeMapUI : MonoBehaviour
 {
@@ -24,7 +24,7 @@ public class RoomCubeMapUI : MonoBehaviour
 
     private GameObject canvasObj;
     private GameObject panelObj;
-    private Text badgeText;
+    private Text badgeText, returnHintText;
 
     private Material shellMat;
     private Material edgeMat;
@@ -39,6 +39,7 @@ public class RoomCubeMapUI : MonoBehaviour
     private readonly List<bool> exitVertBuf = new List<bool>(8);
 
     private RoomData lastRoom;
+    private RoomData returnRouteFrom, returnRouteNext;
     private Vector3 currentRoomScale = Vector3.one;
     private bool initialized;
 
@@ -134,7 +135,7 @@ public class RoomCubeMapUI : MonoBehaviour
         panelRT.anchorMax = new Vector2(1f, 1f);
         panelRT.pivot = new Vector2(1f, 1f);
         panelRT.anchoredPosition = new Vector2(-20f, -20f);
-        panelRT.sizeDelta = new Vector2(uiSize, uiSize + 24f);
+        panelRT.sizeDelta = new Vector2(uiSize, uiSize + 48f);
 
         Image panelBg = panelObj.AddComponent<Image>();
         panelBg.color = new Color(0.03f, 0.06f, 0.1f, 0.72f);
@@ -148,7 +149,7 @@ public class RoomCubeMapUI : MonoBehaviour
         RectTransform rawRT = raw.rectTransform;
         rawRT.anchorMin = new Vector2(0f, 0f);
         rawRT.anchorMax = new Vector2(1f, 1f);
-        rawRT.offsetMin = new Vector2(4f, 24f);
+        rawRT.offsetMin = new Vector2(4f, 44f);
         rawRT.offsetMax = new Vector2(-4f, -4f);
 
         GameObject labelObj = new GameObject("RoomCubeLabel");
@@ -165,8 +166,25 @@ public class RoomCubeMapUI : MonoBehaviour
         lblRT.anchorMin = new Vector2(0f, 0f);
         lblRT.anchorMax = new Vector2(1f, 0f);
         lblRT.pivot = new Vector2(0.5f, 0f);
-        lblRT.anchoredPosition = new Vector2(0f, 3f);
+        lblRT.anchoredPosition = new Vector2(0f, 24f);
         lblRT.sizeDelta = new Vector2(0f, 20f);
+
+        GameObject hintObj = new GameObject("Indicador de regreso", typeof(RectTransform), typeof(Text));
+        hintObj.transform.SetParent(panelObj.transform, false);
+        returnHintText = hintObj.GetComponent<Text>();
+        returnHintText.font = badgeText.font;
+        returnHintText.fontSize = 11;
+        returnHintText.fontStyle = FontStyle.Bold;
+        returnHintText.alignment = TextAnchor.MiddleCenter;
+        returnHintText.color = new Color(0.55f, 1f, 0.76f);
+        returnHintText.raycastTarget = false;
+        RectTransform hintRT = returnHintText.rectTransform;
+        hintRT.anchorMin = new Vector2(0f, 0f);
+        hintRT.anchorMax = new Vector2(1f, 0f);
+        hintRT.pivot = new Vector2(0.5f, 0f);
+        hintRT.anchoredPosition = new Vector2(0f, 2f);
+        hintRT.sizeDelta = new Vector2(-8f, 20f);
+        returnHintText.gameObject.SetActive(false);
     }
 
     Material CreateColorMaterial(Shader shader, Color col, bool transparent)
@@ -222,25 +240,21 @@ public class RoomCubeMapUI : MonoBehaviour
         if (Time.timeScale <= 0f || OptionsMenuUI.IsOpen || GameIntroductionUI.IsOpen
             || OptionsMenuUI.EscapeConsumedThisFrame) return;
 
-        if (Keyboard.current != null && Keyboard.current[toggleKey].wasPressedThisFrame && panelObj != null)
+        if (panelObj != null)
         {
-            bool next = !panelObj.activeSelf;
-            panelObj.SetActive(next);
-            if (cubeCamera != null) cubeCamera.enabled = next;
+            bool shouldShow = !LevelMapOverlay.IsOpen;
+            if (panelObj.activeSelf != shouldShow) panelObj.SetActive(shouldShow);
+            if (cubeCamera != null) cubeCamera.enabled = shouldShow;
         }
 
-        if (panelObj == null || !panelObj.activeSelf) return;
+        if (LevelMapOverlay.IsOpen || panelObj == null || !panelObj.activeSelf) return;
 
-        // 1. Rotar el cubo gemelo según la orientación real de la cámara + gravedad del jugador
+        // El cubo permanece fijo para que la cámara pueda moverse sin hacer girar el mapa.
         SimplePlayerController spc = SimplePlayerController.Instance;
         Transform camT = (spc != null && spc.playerCamera != null)
             ? spc.playerCamera
             : (Camera.main != null ? Camera.main.transform : null);
-        if (camT != null && cubePivot != null)
-        {
-            Quaternion targetRot = Quaternion.Inverse(camT.rotation);
-            cubePivot.localRotation = Quaternion.Slerp(cubePivot.localRotation, targetRot, Time.deltaTime * 10f);
-        }
+        if (cubePivot != null) cubePivot.localRotation = Quaternion.identity;
 
         // 2. Detectar habitación actual y reconstruir salidas del cubo cuando cambia de sala
         RoomData curRoom = AnxietyManager.Instance != null ? AnxietyManager.Instance.currentRoom : null;
@@ -261,6 +275,52 @@ public class RoomCubeMapUI : MonoBehaviour
                 Mathf.Clamp(rel.z / Mathf.Max(1f, mb.size.z), -0.42f, 0.42f));
             playerDot3D.localPosition = norm;
         }
+
+        RefreshReturnHint(curRoom, spc, camT);
+    }
+
+    void RefreshReturnHint(RoomData currentRoom, SimplePlayerController player, Transform cameraTransform)
+    {
+        bool returning = MissionManager.Instance != null && MissionManager.Instance.canEscapeToStart;
+        if (returnHintText == null) return;
+        returnHintText.gameObject.SetActive(returning);
+        if (!returning) return;
+
+        ProceduralLevelGenerator gen = ProceduralLevelGenerator.Instance;
+        if (gen == null || !gen.TryGetStartRoomData(out RoomData startRoom))
+        {
+            returnHintText.text = "REGRESA AL INICIO";
+            return;
+        }
+        if (currentRoom == startRoom)
+        {
+            returnHintText.text = "✓ ESTÁS EN INICIO";
+            return;
+        }
+
+        Vector3 target = startRoom.FloorCenter;
+        if (currentRoom != null)
+        {
+            if (currentRoom != returnRouteFrom)
+            {
+                returnRouteFrom = currentRoom;
+                returnRouteNext = null;
+                gen.TryGetNextRoomTowardStart(currentRoom, out returnRouteNext);
+            }
+            if (returnRouteNext != null) target = returnRouteNext.MovementBounds.center;
+        }
+        Vector3 playerPosition = player != null ? player.transform.position : transform.position;
+        Vector3 up = player != null ? player.CurrentUpDirection : Vector3.up;
+        Vector3 direction = Vector3.ProjectOnPlane(target - playerPosition, up).normalized;
+        Vector3 forward = cameraTransform != null
+            ? Vector3.ProjectOnPlane(cameraTransform.forward, up).normalized
+            : Vector3.forward;
+        float angle = direction.sqrMagnitude > 0.001f && forward.sqrMagnitude > 0.001f
+            ? Vector3.SignedAngle(forward, direction, up)
+            : 0f;
+        int sector = ((Mathf.RoundToInt(angle / 45f) % 8) + 8) % 8;
+        string[] arrows = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" };
+        returnHintText.text = arrows[sector] + "  REGRESA AL INICIO";
     }
 
     void RefreshRoomCube(RoomData room)

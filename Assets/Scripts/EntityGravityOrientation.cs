@@ -26,6 +26,13 @@ public class EntityGravityOrientation : MonoBehaviour
 
     public void ConfigureForEntity(RoomData homeRoom)
     {
+        if (!ProceduralLevelGenerator.IsGravityChangeEnabled)
+        {
+            gravityMode = EntityGravityMode.FixedNormal;
+            SetOrientation(RoomGravityOrientation.Normal, true);
+            return;
+        }
+
         // Determinar modo según el tipo de entidad
         if (GetComponent<CienpiesPeludoGigante>() != null)
         {

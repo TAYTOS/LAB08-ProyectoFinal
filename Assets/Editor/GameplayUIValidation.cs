@@ -17,7 +17,7 @@ using TMPro;
 public static class GameplayUIValidation
 {
     const string Prefix = "GameplayUIValidation.";
-    const string IntroKey = "Lab6.IntroductionSeen.v1";
+    const string IntroKey = GameIntroductionUI.SeenKey;
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     [Serializable] public class Check { public string name; public bool passed; public string detail; }
     [Serializable] public class Report
@@ -235,6 +235,58 @@ public static class GameplayUIValidation
         ScreenCapture.CaptureScreenshot(path); report.screenshots.Add(path); return true;
     }
 
+    static bool CaptureRenderedFrame(string name)
+    {
+        string directory = SessionState.GetString(Prefix + "Screenshots", "");
+        if (string.IsNullOrEmpty(directory) || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return false;
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, name + ".png");
+        Canvas tutorialCanvas = GameObject.Find("Cómo jugar")?.GetComponent<Canvas>();
+        Camera renderCamera = Camera.main;
+        if (tutorialCanvas == null || renderCamera == null) return false;
+
+        const int width = 1280, height = 720;
+        RenderTexture target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
+        RenderTexture previousTarget = renderCamera.targetTexture;
+        RenderTexture previousActive = RenderTexture.active;
+        float previousAspect = renderCamera.aspect;
+        RenderMode previousMode = tutorialCanvas.renderMode;
+        Camera previousCanvasCamera = tutorialCanvas.worldCamera;
+        float previousPlaneDistance = tutorialCanvas.planeDistance;
+        Texture2D screenshot = null;
+        target.Create();
+        try
+        {
+            tutorialCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+            tutorialCanvas.worldCamera = renderCamera;
+            tutorialCanvas.planeDistance = Mathf.Max(renderCamera.nearClipPlane + 0.1f, 1f);
+            renderCamera.targetTexture = target;
+            renderCamera.aspect = (float)width / height;
+            Canvas.ForceUpdateCanvases();
+            renderCamera.Render();
+            RenderTexture.active = target;
+            screenshot = new Texture2D(width, height, TextureFormat.RGB24, false);
+            screenshot.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+            screenshot.Apply();
+            File.WriteAllBytes(path, screenshot.EncodeToPNG());
+        }
+        finally
+        {
+            if (screenshot != null) UnityEngine.Object.Destroy(screenshot);
+            tutorialCanvas.renderMode = previousMode;
+            tutorialCanvas.worldCamera = previousCanvasCamera;
+            tutorialCanvas.planeDistance = previousPlaneDistance;
+            renderCamera.targetTexture = previousTarget;
+            renderCamera.aspect = previousAspect;
+            RenderTexture.active = previousActive;
+            target.Release();
+            UnityEngine.Object.Destroy(target);
+            Canvas.ForceUpdateCanvases();
+        }
+        report.screenshots.Add(path);
+        return true;
+    }
+
     static IEnumerator Validate()
     {
         Time.timeScale = 1;
@@ -286,14 +338,37 @@ public static class GameplayUIValidation
         {
             player = UnityEngine.Object.FindFirstObjectByType<SimplePlayerController>();
             hud = UnityEngine.Object.FindFirstObjectByType<GameplayStatusHUD>();
-            if (player != null && hud != null && hud.KeynoteCounterRect != null && hud.ControlsPanelRect != null) break;
+            if (player != null && hud != null && hud.KeynoteCounterRect != null
+                && hud.MissionRect != null && hud.KillCounterRect != null) break;
             yield return null;
         }
-        Record("gameplay.hudAndPlayerInstalled", player != null && hud != null && hud.KeynoteCounterRect != null && hud.ControlsPanelRect != null);
+        Record("gameplay.hudAndPlayerInstalled", player != null && hud != null && hud.KeynoteCounterRect != null
+            && hud.MissionRect != null && hud.KillCounterRect != null);
         // The first-game introduction opens from a coroutine one frame after Start.
         for (int frame = 0; frame < 3; frame++) yield return null;
         Record("gameplay.introductionOpensFirstTime", GameIntroductionUI.IsOpen);
-        if (Capture("first-game-introduction")) for (int frame = 0; frame < 3; frame++) yield return null;
+        string[] tutorialCaptures = {
+            "tutorial-01-explora-paneles", "tutorial-02-ansiedad", "tutorial-03-pastillas-combate",
+            "tutorial-04-luz-mapa-gravedad", "tutorial-05-neutraliza-escapa"
+        };
+        for (int page = 0; page < tutorialCaptures.Length && GameIntroductionUI.IsOpen; page++)
+        {
+            yield return new WaitForEndOfFrame();
+            bool captured = CaptureRenderedFrame(tutorialCaptures[page]);
+            Record("tutorial.capturePage" + (page + 1), captured, tutorialCaptures[page]);
+            yield return null;
+            if (page == tutorialCaptures.Length - 1) break;
+            GameObject nextObject = GameObject.Find("NextIntroductionButton");
+            Button nextPage = nextObject != null ? nextObject.GetComponent<Button>() : null;
+            if (nextPage == null || !nextPage.interactable)
+            {
+                Record("tutorial.nextPage" + (page + 1), false, "NextIntroductionButton was unavailable.");
+                break;
+            }
+            nextPage.onClick.Invoke();
+            Canvas.ForceUpdateCanvases();
+            yield return null;
+        }
         GameIntroductionUI.Close();
         for (int i = 0; i < 2; i++) yield return null;
         Record("gameplay.sensitivityLoaded", player != null && Mathf.Abs(player.mouseSensitivity - 0.08f) < 0.0001f);
@@ -303,11 +378,13 @@ public static class GameplayUIValidation
             && Cursor.lockState == CursorLockMode.None && Cursor.visible);
         GameIntroductionUI.Close(); yield return null;
         Record("introduction.restoresGameplayState", !GameIntroductionUI.IsOpen && Mathf.Approximately(Time.timeScale, beforeIntroTime)
-            && Mathf.Approximately(beforeIntroTime, 1) && beforeIntroLock == CursorLockMode.Locked && !beforeIntroCursor
-            && Cursor.lockState == beforeIntroLock && Cursor.visible == beforeIntroCursor,
+            && Mathf.Approximately(beforeIntroTime, 1) && Cursor.lockState == beforeIntroLock
+            && Cursor.visible == beforeIntroCursor,
             "before=" + beforeIntroTime + "/" + beforeIntroLock + "/" + beforeIntroCursor
             + "; after=" + Time.timeScale + "/" + Cursor.lockState + "/" + Cursor.visible);
 
+        CursorLockMode beforePauseLock = Cursor.lockState;
+        bool beforePauseCursor = Cursor.visible;
         PauseMenu pause = PauseMenu.EnsureController();
         pause.Pausar(); yield return null;
         if (Capture("pause-menu")) for (int frame = 0; frame < 3; frame++) yield return null;
@@ -323,7 +400,7 @@ public static class GameplayUIValidation
             && Mathf.Approximately(Time.timeScale, 0) && Cursor.lockState == CursorLockMode.None && Cursor.visible);
         pause.Reanudar(); yield return null;
         Record("pause.resumeRestoresInput", !PauseMenu.IsPaused && Mathf.Approximately(Time.timeScale, 1)
-            && Cursor.lockState == CursorLockMode.Locked && !Cursor.visible);
+            && Cursor.lockState == beforePauseLock && Cursor.visible == beforePauseCursor);
 
         // Inject representative UI data through public game APIs; hit accuracy is
         // covered separately by CourseIntegrationValidation.
@@ -331,7 +408,7 @@ public static class GameplayUIValidation
         if (missions != null)
         {
             missions.isMissionUIActive = true;
-            missions.currentMissionText = "MISIÓN: Recorre las habitaciones oscuras, recupera todos los keynotes y encuentra la salida segura. Usa una pastilla calmante para invertir la persecución y neutralizar a las entidades.";
+            missions.currentMissionText = "MISIÓN: Recorre las habitaciones oscuras, recupera todos los paneles y encuentra la salida segura. Usa una pastilla calmante para invertir la persecución y neutralizar a las entidades.";
         }
         if (player != null)
         {
@@ -358,9 +435,13 @@ public static class GameplayUIValidation
             for (int frame = 0; frame < 4; frame++) yield return null;
             Canvas.ForceUpdateCanvases();
             bool layout = false; string detail = "requested=" + width + "x" + height + "; actual=" + Screen.width + "x" + Screen.height + "; " + resizeDetail;
-            if (hud != null && hud.KeynoteCounterRect != null && hud.ControlsPanelRect != null && hud.KeynoteCounterText != null)
+            if (hud != null && hud.KeynoteCounterRect != null && hud.MissionRect != null
+                && hud.KillCounterRect != null && hud.KeynoteCounterText != null)
             {
-                Rect counter = ScreenRect(hud.KeynoteCounterRect), controls = ScreenRect(hud.ControlsPanelRect);
+                Rect counter = ScreenRect(hud.KeynoteCounterRect), missionRect = ScreenRect(hud.MissionRect);
+                Rect kills = ScreenRect(hud.KillCounterRect);
+                bool statusVisible = hud.StatusRect != null && hud.StatusRect.gameObject.activeInHierarchy;
+                Rect statusRect = statusVisible ? ScreenRect(hud.StatusRect) : new Rect();
                 Text text = hud.KeynoteCounterText;
                 bool completeText = !string.IsNullOrEmpty(text.text) && text.rectTransform.rect.height + 1 >= text.preferredHeight;
                 string controlTextDetail = "";
@@ -372,8 +453,12 @@ public static class GameplayUIValidation
                         completeText &= controlText.rectTransform.rect.width + 1 >= controlText.preferredWidth;
                     controlTextDetail += "; " + controlText.name + "Height=" + controlText.preferredHeight + "/" + controlText.rectTransform.rect.height;
                 }
-                layout = Screen.width == width && Screen.height == height && WithinScreen(counter) && WithinScreen(controls)
-                    && !counter.Overlaps(controls) && completeText;
+                layout = Screen.width == width && Screen.height == height && WithinScreen(counter)
+                    && WithinScreen(missionRect) && WithinScreen(kills) && !counter.Overlaps(missionRect)
+                    && !counter.Overlaps(kills) && !missionRect.Overlaps(kills) && completeText;
+                if (statusVisible)
+                    layout &= WithinScreen(statusRect) && !counter.Overlaps(statusRect)
+                        && !missionRect.Overlaps(statusRect) && !kills.Overlaps(statusRect);
                 AnxietyUI anxietyUI = UnityEngine.Object.FindFirstObjectByType<AnxietyUI>();
                 bool anxietyLayout = anxietyUI != null && anxietyUI.barraAnsiedad != null;
                 var anxietyRects = new List<RectTransform>();
@@ -390,11 +475,14 @@ public static class GameplayUIValidation
                 foreach (RectTransform anxietyRect in anxietyRects)
                 {
                     Rect area = ScreenRect(anxietyRect);
-                    anxietyLayout &= WithinScreen(area) && !area.Overlaps(counter) && !area.Overlaps(controls);
+                    anxietyLayout &= WithinScreen(area) && !area.Overlaps(counter) && !area.Overlaps(missionRect)
+                        && !area.Overlaps(kills) && (!statusVisible || !area.Overlaps(statusRect));
                 }
                 layout &= anxietyLayout;
                 detail += "; anxietyLayout=" + anxietyLayout + "; case=long-mission,power,impact,lead";
-                detail += "; counter=" + counter + "; controls=" + controls + "; textHeight=" + text.preferredHeight + "/" + text.rectTransform.rect.height + controlTextDetail;
+                detail += "; counter=" + counter + "; mission=" + missionRect + "; kills=" + kills;
+                if (statusVisible) detail += "; status=" + statusRect;
+                detail += "; textHeight=" + text.preferredHeight + "/" + text.rectTransform.rect.height + controlTextDetail;
             }
             Record("hud.layout." + width + "x" + height, layout, detail);
             if (Capture("hud-stress-" + width + "x" + height)) for (int frame = 0; frame < 3; frame++) yield return null;

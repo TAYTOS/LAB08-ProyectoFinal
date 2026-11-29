@@ -638,11 +638,11 @@ public class AnxietyManager : MonoBehaviour
 
         if (currentAnxiety >= criticalThreshold)
         {
-            // Ansiedad crítica: Filtro rojizo constante, menos colores y apagado
-            targetWeight = 1f;
-            targetSaturation = -30f;
-            targetColor = new Color(1f, 0.2f, 0.2f); 
-            targetExposure = -1.2f;
+            // En pánico, mantener una señal visual suave para conservar legible el nivel.
+            targetWeight = 0.32f;
+            targetSaturation = -12f;
+            targetColor = new Color(1f, 0.84f, 0.84f);
+            targetExposure = -0.25f;
         }
         else if (rate > 0f || currentAnxiety > 10f) // Si gana ansiedad O ya tiene algo acumulado
         {
@@ -652,10 +652,10 @@ public class AnxietyManager : MonoBehaviour
             
             float intensity = Mathf.Max(rateIntensity * 0.5f, accumIntensity);
 
-            targetWeight = Mathf.Clamp01(intensity + 0.3f); // Siempre encendido si hay ansiedad
-            targetSaturation = Mathf.Lerp(0f, -60f, intensity);
-            targetColor = Color.Lerp(Color.white, new Color(1f, 0.3f, 0.3f), intensity); // Rojo más notorio
-            targetExposure = Mathf.Lerp(0f, -0.8f, intensity); // Apagado
+            targetWeight = Mathf.Lerp(0.04f, 0.24f, intensity);
+            targetSaturation = Mathf.Lerp(0f, -18f, intensity);
+            targetColor = Color.Lerp(Color.white, new Color(1f, 0.86f, 0.86f), intensity);
+            targetExposure = Mathf.Lerp(0f, -0.2f, intensity);
         }
         else
         {

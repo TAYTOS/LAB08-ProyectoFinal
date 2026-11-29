@@ -33,8 +33,10 @@ public static class GameplayFeatureInstaller
             player.gameObject.AddComponent<WorldEventsManager>();
         if (Object.FindFirstObjectByType<RoomCubeMapUI>() == null)
             player.gameObject.AddComponent<RoomCubeMapUI>();
+        if (player.GetComponent<LevelMapOverlay>() == null)
+            player.gameObject.AddComponent<LevelMapOverlay>();
         PauseMenu.EnsureController();
-        if (PlayerPrefs.GetInt(GameIntroductionUI.SeenKey, 0) == 0 && player.GetComponent<FirstGameIntroduction>() == null)
+        if (player.GetComponent<FirstGameIntroduction>() == null)
             player.gameObject.AddComponent<FirstGameIntroduction>();
     }
 }

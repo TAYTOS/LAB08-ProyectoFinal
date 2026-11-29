@@ -329,10 +329,10 @@ public class AnxietyUI : MonoBehaviour
             float alphaFinal = 0f;
             if (porcentajeNormalizado > 0.01f)
             {
-                float curvaAnsiedad = Mathf.Pow(porcentajeNormalizado, 2.5f);
+                float curvaAnsiedad = Mathf.Pow(porcentajeNormalizado, 2.8f);
                 float velocidadParpadeo = Mathf.Lerp(0.5f, 5f, curvaAnsiedad);
                 float pulsoVal = Mathf.Abs(Mathf.Sin(Time.time * velocidadParpadeo));
-                alphaFinal = Mathf.Lerp(curvaAnsiedad * 0.05f, curvaAnsiedad * 0.5f, pulsoVal);
+                alphaFinal = Mathf.Lerp(curvaAnsiedad * 0.015f, curvaAnsiedad * 0.12f, pulsoVal);
             }
 
             Color col = vinetaRojaPantalla.color;
@@ -433,7 +433,7 @@ public class AnxietyUI : MonoBehaviour
         objCuerpo.transform.SetParent(panelRelato.transform, false);
         textoCuerpoRelato = objCuerpo.AddComponent<TextMeshProUGUI>();
         if (fuenteBase != null) textoCuerpoRelato.font = fuenteBase;
-        textoCuerpoRelato.fontSize = 14.5f;
+        textoCuerpoRelato.fontSize = 17f;
         textoCuerpoRelato.alignment = TextAlignmentOptions.Center;
         textoCuerpoRelato.color = new Color(0.9f, 0.92f, 0.94f);
         textoCuerpoRelato.enableWordWrapping = true;
@@ -510,7 +510,7 @@ public class AnxietyUI : MonoBehaviour
         }
 
         relatoOpenedFrame = Time.frameCount;
-        tiempoCierreRelato = Time.time + 8f; // Cierre automático en 8s o inmediato con Espacio/E
+        tiempoCierreRelato = Time.time + 12f; // Más tiempo para leer; también se cierra con Espacio/E
         panelRelato.SetActive(true);
     }
 
@@ -521,8 +521,8 @@ public class AnxietyUI : MonoBehaviour
     {
         Color acento = tipo == TraumaType.Presuntivo ? new Color(1f, 0.85f, 0.2f) : new Color(1f, 0.3f, 0.3f);
         string highlight = tipo == TraumaType.Presuntivo
-            ? $"<color=#FFEE00>Fobia Presuntiva: {fobia} (50% Efectividad - Temporal)</color>"
-            : $"<color=#FF4444>¡Trauma Efectivo: {fobia}! (100% Efectividad)</color>";
+            ? $"<color=#FFEE00>Trauma posible: {fobia}</color>"
+            : $"<color=#FF4444>Nuevo trauma: {fobia}</color>";
         MostrarDialogoKeynote(titulo, cuento, highlight, acento);
     }
 

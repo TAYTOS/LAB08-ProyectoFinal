@@ -59,6 +59,13 @@ public class MainMenu : MonoBehaviour
             helpButton.onClick.AddListener(ShowHelp);
             SetLabel(help, "Cómo jugar");
         }
+        Transform existingCredits = options.transform.parent.Find("CreditsButton");
+        if (existingCredits == null)
+        {
+            GameObject credits = Instantiate(options.gameObject, options.transform.parent);
+            credits.name = "CreditsButton";
+            SetLabel(credits, "Créditos");
+        }
         ArrangeMainButtons(canvas, options);
     }
 
@@ -66,24 +73,26 @@ public class MainMenu : MonoBehaviour
     {
         Button start = null, exit = null;
         Button help = options.transform.parent.Find("HowToPlayButton").GetComponent<Button>();
+        Button credits = options.transform.parent.Find("CreditsButton").GetComponent<Button>();
         foreach (Button candidate in canvas.GetComponentsInChildren<Button>(true))
         {
-            if (candidate == options || candidate == help || candidate.transform.parent != options.transform.parent) continue;
+            if (candidate == options || candidate == help || candidate == credits || candidate.transform.parent != options.transform.parent) continue;
             if (candidate.name.ToLowerInvariant().Contains("start") || candidate.name.ToLowerInvariant().Contains("play")) start = candidate;
             else if (exit == null) exit = candidate;
         }
         if (start == null) start = OptionsMenuUI.CreateButton(options.transform.parent, "PlayButton", "Jugar", Vector2.zero, new Vector2(240f, 44f), LoadDemoScene);
         if (exit == null) exit = OptionsMenuUI.CreateButton(options.transform.parent, "QuitButton", "Salir", Vector2.zero, new Vector2(240f, 44f), QuitGame);
+        credits.onClick = new Button.ButtonClickedEvent(); credits.onClick.AddListener(ShowCredits);
         start.onClick = new Button.ButtonClickedEvent(); start.onClick.AddListener(LoadDemoScene);
         exit.onClick = new Button.ButtonClickedEvent(); exit.onClick.AddListener(QuitGame);
-        Button[] buttons = { start, options, help, exit };
-        string[] labels = { "Jugar", "Opciones", "Cómo jugar", "Salir" };
+        Button[] buttons = { start, options, help, credits, exit };
+        string[] labels = { "Jugar", "Opciones", "Cómo jugar", "Créditos", "Salir" };
         for (int i = 0; i < buttons.Length; i++)
         {
             RectTransform rect = buttons[i].GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = new Vector2(0f, -10f - 56f * i);
-            rect.sizeDelta = new Vector2(240f, 44f);
+            rect.anchoredPosition = new Vector2(0f, -2f - 50f * i);
+            rect.sizeDelta = new Vector2(240f, 40f);
             SetLabel(buttons[i].gameObject, labels[i]);
             TMP_Text label = buttons[i].GetComponentInChildren<TMP_Text>(true);
             if (label != null)
@@ -115,6 +124,7 @@ public class MainMenu : MonoBehaviour
     }
     public void ShowOptions() { OptionsMenuUI.Show(false); }
     public void ShowHelp() { GameIntroductionUI.Show(false); }
+    public void ShowCredits() { CreditsMenuUI.Show(); }
     public void LoadScene(string sceneName)
     {
         OptionsMenuUI.Close();

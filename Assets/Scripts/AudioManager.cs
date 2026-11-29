@@ -7,12 +7,12 @@ public class AudioManager : MonoBehaviour
     [Header("Música de Fondo (Dinámica por Ansiedad)")]
     [Tooltip("Clip de audio para la música ambiental de fondo.")]
     public AudioClip musicaFondoClip;
-    [Range(0f, 0.3f)]
-    [Tooltip("Volumen muy bajo cuando el jugador está tranquilo.")]
-    public float volumenMinMusicaFondo = 0.05f;
+    [Range(0f, 0.7f)]
+    [Tooltip("Volumen de la música ambiental cuando el jugador está tranquilo.")]
+    public float volumenMinMusicaFondo = 0.4f;
     [Range(0f, 1f)]
     [Tooltip("Volumen máximo de la música cuando la ansiedad llega al límite.")]
-    public float volumenMusicaFondo = 0.85f;
+    public float volumenMusicaFondo = 0.95f;
 
     [Header("Efecto de Latidos por Ansiedad")]
     [Tooltip("Clip de audio con los latidos del corazón del jugador.")]
@@ -20,7 +20,7 @@ public class AudioManager : MonoBehaviour
     [Tooltip("Nivel de ansiedad (0-100) en el que comienzan a escucharse los latidos.")]
     public float umbralLatidos = 30f;
     [Range(0f, 1f)]
-    public float volumenMaxLatidos = 0.8f;
+    public float volumenMaxLatidos = 0.95f;
     [Range(0.8f, 2.0f)]
     public float pitchMinLatidos = 0.9f;
     [Range(0.8f, 2.5f)]
@@ -58,7 +58,7 @@ public class AudioManager : MonoBehaviour
 
     void SetupAudioSources()
     {
-        // 1. Configurar AudioSource para la Música de Fondo (empieza muy bajita)
+        // 1. Configurar AudioSource para la música ambiental
         bgmSource = gameObject.AddComponent<AudioSource>();
         bgmSource.clip = musicaFondoClip;
         bgmSource.loop = true;
@@ -91,12 +91,14 @@ public class AudioManager : MonoBehaviour
 
     void Update()
     {
-        if (Time.timeScale <= 0f)
+        if (Time.timeScale <= 0f || GameIntroductionUI.IsOpen)
         {
+            if (bgmSource != null && bgmSource.isPlaying) bgmSource.Pause();
             if (latidosSource != null && latidosSource.isPlaying) latidosSource.Pause();
             return;
         }
-        else if (latidosSource != null && latidosSource.time > 0f && !latidosSource.isPlaying && anxietyManager != null && anxietyManager.currentAnxiety >= umbralLatidos)
+        if (bgmSource != null && !bgmSource.isPlaying) bgmSource.UnPause();
+        if (latidosSource != null && latidosSource.time > 0f && !latidosSource.isPlaying && anxietyManager != null && anxietyManager.currentAnxiety >= umbralLatidos)
         {
             latidosSource.UnPause();
         }

@@ -2,121 +2,256 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-/// <summary>Objetivo y controles en un único layout que crece con el texto.</summary>
+/// <summary>HUD compacto con objetivo, progreso de paneles y entidades neutralizadas.</summary>
 public class GameplayStatusHUD : MonoBehaviour
 {
     public RectTransform KeynoteCounterRect => counter != null ? counter.rectTransform : null;
     public RectTransform CounterRect => KeynoteCounterRect;
-    public RectTransform ControlsPanelRect { get; private set; }
+    public RectTransform MissionRect => mission != null ? mission.rectTransform : null;
+    public RectTransform KillCounterRect => killCount != null && killCount.transform.parent is RectTransform rect ? rect : null;
+    public RectTransform StatusRect => status != null ? status.rectTransform : null;
     public Text KeynoteCounterText => counter;
     public Text CounterText => counter;
 
     GameObject canvasObject;
     RectTransform stack;
+    Text counter, mission, status, killCount;
     Image nightVisionOverlay;
     GameObject actionPromptPanel;
     Text actionPromptText;
-    Text counter, mission, status, feedback;
+    Image flashlightIcon;
+    Sprite panelIconSprite, flashlightOnSprite, flashlightOffSprite;
+    bool flashlightStateInitialized, previousFlashlightState;
     MissionManager missions;
     PlayerPowerState power;
     AnxietyManager anxiety;
-    PredictiveThrower thrower;
     AnxietyUI anxietyUI;
     bool anxietyLayoutBound;
 
     void Awake()
     {
-        power = GetComponent<PlayerPowerState>(); anxiety = GetComponent<AnxietyManager>();
-        thrower = GetComponent<PredictiveThrower>();
+        power = GetComponent<PlayerPowerState>();
+        anxiety = GetComponent<AnxietyManager>();
+        BuildHud();
+        Refresh();
+    }
+
+    void BuildHud()
+    {
         canvasObject = new GameObject("Gameplay HUD", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
         Canvas canvas = canvasObject.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 25;
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 25;
         CanvasScaler scaler = canvasObject.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1280, 720); scaler.matchWidthOrHeight = 0.5f;
+        scaler.referenceResolution = new Vector2(1280, 720);
+        scaler.matchWidthOrHeight = 0.5f;
 
-        GameObject nvObj = new GameObject("NightVisionOverlay", typeof(RectTransform), typeof(Image));
-        nvObj.transform.SetParent(canvas.transform, false);
-        RectTransform nvRt = nvObj.GetComponent<RectTransform>();
-        nvRt.anchorMin = Vector2.zero; nvRt.anchorMax = Vector2.one;
-        nvRt.offsetMin = Vector2.zero; nvRt.offsetMax = Vector2.zero;
-        nightVisionOverlay = nvObj.GetComponent<Image>();
+        GameObject overlayObject = new GameObject("NightVisionOverlay", typeof(RectTransform), typeof(Image));
+        overlayObject.transform.SetParent(canvas.transform, false);
+        RectTransform overlayRect = overlayObject.GetComponent<RectTransform>();
+        overlayRect.anchorMin = Vector2.zero;
+        overlayRect.anchorMax = Vector2.one;
+        overlayRect.offsetMin = Vector2.zero;
+        overlayRect.offsetMax = Vector2.zero;
+        nightVisionOverlay = overlayObject.GetComponent<Image>();
         nightVisionOverlay.color = new Color(0.16f, 0.95f, 0.42f, 0f);
         nightVisionOverlay.raycastTarget = false;
-        nvObj.SetActive(false);
+        overlayObject.SetActive(false);
 
-        // Panel indicador de acción contextual (Gato PET, Pads/Paneles y Pastillas)
         actionPromptPanel = new GameObject("ActionPromptPanel", typeof(RectTransform), typeof(Image));
         actionPromptPanel.transform.SetParent(canvas.transform, false);
-        RectTransform apRt = actionPromptPanel.GetComponent<RectTransform>();
-        apRt.anchorMin = new Vector2(0.5f, 0.34f);
-        apRt.anchorMax = new Vector2(0.5f, 0.34f);
-        apRt.pivot = new Vector2(0.5f, 0.5f);
-        apRt.sizeDelta = new Vector2(460f, 38f);
-        Image apBg = actionPromptPanel.GetComponent<Image>();
-        apBg.color = new Color(0.03f, 0.05f, 0.06f, 0.86f);
-        apBg.raycastTarget = false;
+        RectTransform promptRect = actionPromptPanel.GetComponent<RectTransform>();
+        promptRect.anchorMin = promptRect.anchorMax = new Vector2(0.5f, 0.34f);
+        promptRect.pivot = new Vector2(0.5f, 0.5f);
+        promptRect.sizeDelta = new Vector2(460f, 38f);
+        Image promptBackground = actionPromptPanel.GetComponent<Image>();
+        promptBackground.color = new Color(0.03f, 0.05f, 0.06f, 0.86f);
+        promptBackground.raycastTarget = false;
         actionPromptText = AddText("ActionPromptText", actionPromptPanel.transform, 16, FontStyle.Bold);
         actionPromptText.alignment = TextAnchor.MiddleCenter;
-        RectTransform aptRt = actionPromptText.rectTransform;
-        aptRt.anchorMin = Vector2.zero; aptRt.anchorMax = Vector2.one;
-        aptRt.offsetMin = new Vector2(10f, 4f); aptRt.offsetMax = new Vector2(-10f, -4f);
+        actionPromptText.rectTransform.anchorMin = Vector2.zero;
+        actionPromptText.rectTransform.anchorMax = Vector2.one;
+        actionPromptText.rectTransform.offsetMin = new Vector2(10f, 4f);
+        actionPromptText.rectTransform.offsetMax = new Vector2(-10f, -4f);
         actionPromptPanel.SetActive(false);
 
-        stack = new GameObject("Objective and controls", typeof(RectTransform)).GetComponent<RectTransform>();
+        stack = new GameObject("Objetivo y paneles", typeof(RectTransform)).GetComponent<RectTransform>();
         stack.SetParent(canvas.transform, false);
         stack.anchorMin = stack.anchorMax = stack.pivot = Vector2.zero;
-        stack.anchoredPosition = new Vector2(18, 18); stack.sizeDelta = new Vector2(540, 0);
-        AddLayout(stack.gameObject, 0, 8);
-        counter = AddText("Keynote counter", stack, 21, FontStyle.Bold);
-        counter.gameObject.AddComponent<LayoutElement>().minHeight = 28;
+        stack.anchoredPosition = new Vector2(20f, 20f);
+        stack.sizeDelta = new Vector2(520f, 0f);
+        AddLayout(stack.gameObject, 0, 5f);
+
+        RectTransform counterRow = new GameObject("Progreso de paneles", typeof(RectTransform)).GetComponent<RectTransform>();
+        counterRow.SetParent(stack, false);
+        var counterLayout = counterRow.gameObject.AddComponent<HorizontalLayoutGroup>();
+        counterLayout.spacing = 10f;
+        counterLayout.childAlignment = TextAnchor.MiddleLeft;
+        counterLayout.childControlWidth = counterLayout.childControlHeight = true;
+        counterLayout.childForceExpandWidth = counterLayout.childForceExpandHeight = false;
+        counterRow.gameObject.AddComponent<LayoutElement>().minHeight = 36f;
+        BuildPanelIcon(counterRow);
+
+        counter = AddText("Conteo de paneles", counterRow, 21, FontStyle.Bold);
         counter.color = new Color(0.72f, 1f, 0.83f);
-        mission = AddText("Mission notification", stack, 17, FontStyle.Bold);
-        mission.gameObject.SetActive(false);
-        ControlsPanelRect = new GameObject("Controls panel", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
-        ControlsPanelRect.SetParent(stack, false);
-        ControlsPanelRect.GetComponent<Image>().color = new Color(0.025f, 0.055f, 0.045f, 0.88f);
-        ControlsPanelRect.GetComponent<Image>().raycastTarget = false;
-        AddLayout(ControlsPanelRect.gameObject, 13, 7);
-        status = AddText("Current state", ControlsPanelRect, 18, FontStyle.Bold);
-        Text controls = AddText("Controls", ControlsPanelRect, 15, FontStyle.Normal);
-        string climbHint = ProceduralLevelGenerator.IsClimbingEnabled ? " | Espacio en pared: escalar" : "";
-        string gravHint = ProceduralLevelGenerator.IsGravityChangeEnabled ? " | K / Shift+K: gravedad (Temp/Abs)" : "";
-        controls.text = $"E: interactuar / atacar / pet | Q / 1-3: pastillas | F: linterna | M: mapa{climbHint}\n" +
-            $"Clic derecho: apuntar | Clic izquierdo / G: lanzar{gravHint}\n" +
-            "T: anticipar blanco | Esc: pausa, ayuda y opciones";
-        feedback = AddText("Gameplay feedback", ControlsPanelRect, 15, FontStyle.Normal);
-        feedback.color = new Color(0.8f, 0.9f, 0.86f);
-        Refresh();
+        var counterElement = counter.gameObject.AddComponent<LayoutElement>();
+        counterElement.flexibleWidth = 1f;
+        counterElement.minHeight = 32f;
+
+        mission = AddText("Misión del nivel", stack, 17, FontStyle.Bold);
+        mission.color = Color.white;
+        mission.gameObject.AddComponent<LayoutElement>().minHeight = 32f;
+
+        BuildKillCounter(canvas.transform);
+        BuildFlashlightIndicator(canvas.transform);
+
+        status = AddText("Estado dinámico", canvas.transform, 16, FontStyle.Bold);
+        status.alignment = TextAnchor.MiddleCenter;
+        status.rectTransform.anchorMin = status.rectTransform.anchorMax = new Vector2(0.72f, 0f);
+        status.rectTransform.pivot = new Vector2(0.5f, 0f);
+        status.rectTransform.anchoredPosition = new Vector2(0f, 118f);
+        status.rectTransform.sizeDelta = new Vector2(400f, 32f);
+        status.gameObject.AddComponent<Outline>().effectDistance = new Vector2(1f, -1f);
+        status.gameObject.SetActive(false);
+    }
+
+    void BuildPanelIcon(Transform parent)
+    {
+        RectTransform icon = new GameObject("Icono de panel", typeof(RectTransform), typeof(Image), typeof(Outline)).GetComponent<RectTransform>();
+        icon.SetParent(parent, false);
+        icon.sizeDelta = new Vector2(34f, 30f);
+        Image background = icon.GetComponent<Image>();
+        background.color = new Color(0.035f, 0.11f, 0.14f, 0.92f);
+        background.raycastTarget = false;
+        LayoutElement iconElement = icon.gameObject.AddComponent<LayoutElement>();
+        iconElement.minWidth = iconElement.preferredWidth = 34f;
+        iconElement.minHeight = iconElement.preferredHeight = 30f;
+        Outline outline = icon.GetComponent<Outline>();
+        outline.effectColor = new Color(0.24f, 0.85f, 0.77f, 0.95f);
+        outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+        Texture2D panelTexture = Resources.Load<Texture2D>("Tutorial/PanelCloseup");
+        if (panelTexture != null)
+        {
+            panelIconSprite = Sprite.Create(panelTexture, new Rect(0f, 0f, panelTexture.width, panelTexture.height),
+                new Vector2(0.5f, 0.5f));
+            GameObject imageObject = new GameObject("Imagen del panel", typeof(RectTransform), typeof(Image));
+            imageObject.transform.SetParent(icon, false);
+            RectTransform imageRect = imageObject.GetComponent<RectTransform>();
+            imageRect.anchorMin = Vector2.zero;
+            imageRect.anchorMax = Vector2.one;
+            imageRect.offsetMin = new Vector2(3f, 2f);
+            imageRect.offsetMax = new Vector2(-3f, -2f);
+            Image image = imageObject.GetComponent<Image>();
+            image.sprite = panelIconSprite;
+            image.preserveAspect = true;
+            image.raycastTarget = false;
+        }
+        else
+        {
+            AddIconBar(icon, new Vector2(0f, 8f), new Vector2(20f, 2f), new Color(0.5f, 0.95f, 0.87f));
+            AddIconBar(icon, new Vector2(-6f, 0f), new Vector2(2f, 10f), new Color(0.22f, 0.67f, 0.67f));
+            AddIconBar(icon, new Vector2(0f, 0f), new Vector2(2f, 10f), new Color(0.22f, 0.67f, 0.67f));
+            AddIconBar(icon, new Vector2(6f, 0f), new Vector2(2f, 10f), new Color(0.22f, 0.67f, 0.67f));
+            AddIconBar(icon, new Vector2(0f, -9f), new Vector2(20f, 2f), new Color(0.5f, 0.95f, 0.87f));
+        }
+    }
+
+    void BuildFlashlightIndicator(Transform parent)
+    {
+        flashlightOnSprite = CreateResourceSprite("Tutorial/FlashlightOn");
+        flashlightOffSprite = CreateResourceSprite("Tutorial/FlashlightOff");
+        RectTransform iconRect = new GameObject("Indicador de linterna", typeof(RectTransform), typeof(Image))
+            .GetComponent<RectTransform>();
+        iconRect.SetParent(parent, false);
+        iconRect.anchorMin = iconRect.anchorMax = new Vector2(1f, 0f);
+        iconRect.pivot = new Vector2(1f, 0f);
+        iconRect.anchoredPosition = new Vector2(-150f, 16f);
+        iconRect.sizeDelta = new Vector2(48f, 52f);
+        flashlightIcon = iconRect.GetComponent<Image>();
+        flashlightIcon.preserveAspect = true;
+        flashlightIcon.raycastTarget = false;
+        flashlightIcon.sprite = flashlightOffSprite;
+    }
+
+    static Sprite CreateResourceSprite(string resourcePath)
+    {
+        Texture2D texture = Resources.Load<Texture2D>(resourcePath);
+        if (texture == null) return null;
+        return Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+    }
+
+    void BuildKillCounter(Transform parent)
+    {
+        RectTransform badge = new GameObject("Entidades neutralizadas", typeof(RectTransform), typeof(Image), typeof(Outline)).GetComponent<RectTransform>();
+        badge.SetParent(parent, false);
+        badge.anchorMin = badge.anchorMax = new Vector2(1f, 0f);
+        badge.pivot = new Vector2(1f, 0f);
+        badge.anchoredPosition = new Vector2(-22f, 20f);
+        badge.sizeDelta = new Vector2(118f, 50f);
+        badge.GetComponent<Image>().color = new Color(0.08f, 0.025f, 0.035f, 0.78f);
+        badge.GetComponent<Image>().raycastTarget = false;
+        Outline outline = badge.GetComponent<Outline>();
+        outline.effectColor = new Color(0.9f, 0.22f, 0.32f, 0.75f);
+        outline.effectDistance = new Vector2(1f, -1f);
+
+        Text skull = AddText("Calavera", badge, 36, FontStyle.Bold);
+        skull.text = "☠";
+        skull.color = new Color(1f, 0.36f, 0.43f);
+        skull.alignment = TextAnchor.MiddleCenter;
+        skull.rectTransform.anchorMin = skull.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+        skull.rectTransform.pivot = new Vector2(0f, 0.5f);
+        skull.rectTransform.anchoredPosition = new Vector2(8f, 0f);
+        skull.rectTransform.sizeDelta = new Vector2(42f, 44f);
+
+        killCount = AddText("Conteo de entidades", badge, 25, FontStyle.Bold);
+        killCount.color = Color.white;
+        killCount.alignment = TextAnchor.MiddleCenter;
+        killCount.rectTransform.anchorMin = killCount.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+        killCount.rectTransform.pivot = new Vector2(1f, 0.5f);
+        killCount.rectTransform.anchoredPosition = new Vector2(-9f, 0f);
+        killCount.rectTransform.sizeDelta = new Vector2(55f, 40f);
+    }
+
+    static void AddIconBar(Transform parent, Vector2 position, Vector2 size, Color color)
+    {
+        RectTransform bar = OptionsMenuUI.CreateRect("Detalle de panel", parent, position, size);
+        Image image = bar.gameObject.AddComponent<Image>();
+        image.color = color;
+        image.raycastTarget = false;
     }
 
     static void AddLayout(GameObject target, int padding, float spacing)
     {
         var group = target.AddComponent<VerticalLayoutGroup>();
-        group.padding = new RectOffset(padding, padding, padding, padding); group.spacing = spacing;
+        group.padding = new RectOffset(padding, padding, padding, padding);
+        group.spacing = spacing;
         group.childAlignment = TextAnchor.LowerLeft;
         group.childControlWidth = group.childControlHeight = true;
-        group.childForceExpandWidth = true; group.childForceExpandHeight = false;
+        group.childForceExpandWidth = true;
+        group.childForceExpandHeight = false;
         target.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
     }
 
     static Text AddText(string name, Transform parent, int size, FontStyle style)
     {
-        var go = new GameObject(name, typeof(RectTransform), typeof(Text)); go.transform.SetParent(parent, false);
-        var text = go.GetComponent<Text>();
+        var go = new GameObject(name, typeof(RectTransform), typeof(Text));
+        go.transform.SetParent(parent, false);
+        Text text = go.GetComponent<Text>();
         text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        text.fontSize = size; text.fontStyle = style; text.color = Color.white;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap; text.verticalOverflow = VerticalWrapMode.Overflow;
-        text.alignment = TextAnchor.UpperLeft; text.raycastTarget = false;
+        text.fontSize = size;
+        text.fontStyle = style;
+        text.color = Color.white;
+        text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        text.alignment = TextAnchor.UpperLeft;
+        text.raycastTarget = false;
         return text;
     }
 
-    void Update() { Refresh(); }
-
     void LateUpdate()
     {
-        // Start del HUD anterior configura sus anclajes; después se reserva una zona
-        // superior que nunca invade el objetivo y los controles de abajo.
         if (anxietyLayoutBound) return;
         if (anxietyUI == null) anxietyUI = FindFirstObjectByType<AnxietyUI>();
         if (anxietyUI == null) return;
@@ -137,57 +272,44 @@ public class GameplayStatusHUD : MonoBehaviour
     {
         if (text == null) return;
         PlaceTopLeft(text.rectTransform, position, size);
-        text.fontSize = fontSize; text.enableAutoSizing = false;
+        text.fontSize = fontSize;
+        text.enableAutoSizing = false;
         text.alignment = TextAlignmentOptions.TopLeft;
-        text.margin = Vector4.zero; text.raycastTarget = false;
+        text.margin = Vector4.zero;
+        text.raycastTarget = false;
     }
 
     void PlaceTopLeft(RectTransform rect, Vector2 position, Vector2 size)
     {
         rect.SetParent(canvasObject.transform, false);
-        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
         rect.localScale = Vector3.one;
-        rect.anchoredPosition = position; rect.sizeDelta = size;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
     }
+
+    void Update() { Refresh(); }
 
     private RectTransform cachedCanvasRect;
     private float lastStackWidth = -1f;
-    private string lastCounterText, lastMissionText, lastStatusText, lastFeedbackText;
+    private string lastCounterText, lastMissionText, lastStatusText, lastKillText;
 
     void Refresh()
     {
+        bool flashlightOn = SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsFlashlightOn;
+        if (flashlightIcon != null && (!flashlightStateInitialized || previousFlashlightState != flashlightOn))
+        {
+            flashlightStateInitialized = true;
+            previousFlashlightState = flashlightOn;
+            flashlightIcon.sprite = flashlightOn ? flashlightOnSprite : flashlightOffSprite;
+        }
+
         if (missions == null) missions = MissionManager.Instance;
-        if (stack != null && canvasObject != null)
-        {
-            if (cachedCanvasRect == null) cachedCanvasRect = canvasObject.GetComponent<RectTransform>();
-            float targetWidth = Mathf.Min(540f, Mathf.Max(200f, cachedCanvasRect.rect.width - 36f));
-            if (Mathf.Abs(targetWidth - lastStackWidth) > 0.5f)
-            {
-                lastStackWidth = targetWidth;
-                stack.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, targetWidth);
-            }
-        }
-
-        string nextCounter = missions != null ? $"Paneles: {missions.collectedKeynotes} / {missions.totalKeynotes}" : "Paneles: 0 / 0";
-        if (nextCounter != lastCounterText)
-        {
-            lastCounterText = nextCounter;
-            counter.text = nextCounter;
-        }
-
-        bool showMission = missions != null && missions.isMissionUIActive;
-        if (mission.gameObject.activeSelf != showMission) mission.gameObject.SetActive(showMission);
-        if (showMission && lastMissionText != missions.currentMissionText)
-        {
-            lastMissionText = missions.currentMissionText;
-            mission.text = missions.currentMissionText;
-            mission.color = missions.currentMissionColor;
-        }
 
         if (nightVisionOverlay != null)
         {
-            bool nvOn = power != null && power.IsNightVisionActive;
-            if (nvOn)
+            bool nightVisionOn = power != null && power.IsNightVisionActive;
+            if (nightVisionOn)
             {
                 if (!nightVisionOverlay.gameObject.activeSelf) nightVisionOverlay.gameObject.SetActive(true);
                 float alpha = 0.11f;
@@ -203,109 +325,120 @@ public class GameplayStatusHUD : MonoBehaviour
 
         UpdateContextActionPrompt();
 
-        bool empowered = power != null && power.IsEmpowered;
-        string powerModeInfo = power != null ? $"[Poder: {power.currentPowerMode} ({power.CurrentDamage} Daño)]" : "";
-        string nextStatus;
-        Color nextStatusColor;
-        if (missions != null && missions.canEscapeToStart && StartZoneEscapeTrigger.IsPlayerInside)
+        if (stack != null && canvasObject != null)
         {
-            if (StartZoneEscapeTrigger.IsPlayerCalm)
+            if (cachedCanvasRect == null) cachedCanvasRect = canvasObject.GetComponent<RectTransform>();
+            float targetWidth = Mathf.Min(520f, Mathf.Max(200f, cachedCanvasRect.rect.width - 40f));
+            if (Mathf.Abs(targetWidth - lastStackWidth) > 0.5f)
             {
-                float rem = Mathf.Max(0f, StartZoneEscapeTrigger.RequiredCalmSeconds - StartZoneEscapeTrigger.CalmTimer);
-                nextStatus = $"ZONA SEGURA · ESCAPANDO EN {rem:0.0} s (Mantente tranquilo)";
-                nextStatusColor = new Color(0.25f, 1f, 0.55f);
-            }
-            else
-            {
-                nextStatus = "ZONA SEGURA · Cálmate (< 25% ansiedad) 3 s para avanzar de nivel";
-                nextStatusColor = new Color(1f, 0.82f, 0.3f);
+                lastStackWidth = targetWidth;
+                stack.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, targetWidth);
             }
         }
-        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsWarningActive)
+
+        string nextCounter = missions != null
+            ? $"{missions.collectedKeynotes} / {missions.totalKeynotes}"
+            : "0 / 0";
+        if (nextCounter != lastCounterText)
         {
-            string tipo = GravityEventManager.GetEventTypeName(GravityEventManager.Instance.PendingEventType);
-            nextStatus = $"¡{tipo} EN {GravityEventManager.Instance.WarningCountdown:0.0} s!";
-            nextStatusColor = new Color(0.6f, 0.82f, 1f);
+            lastCounterText = nextCounter;
+            counter.text = nextCounter;
         }
-        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.QueuedMultipleRotations > 0)
+
+        string nextMission = missions != null && !string.IsNullOrWhiteSpace(missions.currentMissionText)
+            ? missions.currentMissionText
+            : "MISIÓN: Busca y reúne los paneles.";
+        if (nextMission != lastMissionText)
         {
-            nextStatus = $"GRAVEDAD MÚLTIPLE: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} · Próx. en {Mathf.CeilToInt(GravityEventManager.Instance.NextMultipleRotationIn)} s ({GravityEventManager.Instance.QueuedMultipleRotations} rest.)";
-            nextStatusColor = new Color(1f, 0.42f, 0.82f);
+            lastMissionText = nextMission;
+            mission.text = nextMission;
+            mission.color = missions != null ? missions.currentMissionColor : Color.white;
         }
-        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsTemporalActive)
+
+        string nextKillText = power != null ? power.DefeatedEntities.ToString() : "0";
+        if (nextKillText != lastKillText)
         {
-            nextStatus = $"GRAVEDAD TEMPORAL: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} ({Mathf.CeilToInt(GravityEventManager.Instance.RemainingEventTime)} s)";
-            nextStatusColor = new Color(0.75f, 0.58f, 1f);
+            lastKillText = nextKillText;
+            killCount.text = nextKillText;
         }
-        else if (GravityEventManager.Instance != null && GravityEventManager.Instance.IsGravityAltered)
-        {
-            nextStatus = $"GRAVEDAD ABSOLUTA: {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)} (PERMANENTE)";
-            nextStatusColor = new Color(1f, 0.4f, 0.72f);
-        }
-        else if (HadaMadrina.IsPlayerInvulnerableToAnxiety)
-        {
-            nextStatus = $"BENDICIÓN DE HADAS ({HadaMadrina.PlayerNearbyFairyCount}): INVULNERABLE A LA ANSIEDAD";
-            nextStatusColor = new Color(1f, 0.94f, 0.45f);
-        }
-        else if (power != null && power.IsMeditationProtected)
-        {
-            nextStatus = $"MEDITACIÓN ACTIVA: {Mathf.CeilToInt(power.MeditationRemainingTime)} s · Protección 95% ansiedad";
-            nextStatusColor = new Color(0.25f, 0.9f, 1f);
-        }
-        else if (power != null && power.IsNightVisionActive)
-        {
-            nextStatus = $"VISIÓN NOCTURNA ACTIVA: {Mathf.CeilToInt(power.NightVisionRemainingTime)} s · Oscuridad revelada";
-            nextStatusColor = new Color(0.55f, 1f, 0.72f);
-        }
-        else if (SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsClimbing)
-        {
-            nextStatus = $"ESCALANDO PARED: {SimplePlayerController.Instance.ClimbTimeRemaining:0.0} s · (+Ansiedad)";
-            nextStatusColor = new Color(1f, 0.78f, 0.25f);
-        }
-        else if (empowered)
-        {
-            nextStatus = $"PASTILLA ACTIVA: {Mathf.CeilToInt(power.RemainingTime)} s · Daño: {power.CurrentDamage} HP ({power.currentPowerMode})";
-            nextStatusColor = power.CurrentModeColor;
-        }
-        else if (anxiety != null && anxiety.IsCritical)
-        {
-            nextStatus = $"ANSIEDAD CRÍTICA · Busca una pastilla {powerModeInfo}";
-            nextStatusColor = new Color(1f, 0.4f, 0.4f);
-        }
-        else if (anxiety != null && anxiety.currentRoom != null && anxiety.currentRoom.archetype == RoomArchetype.SafeRoom)
-        {
-            nextStatus = $"ZONA SEGURA · Recuperando calma · {powerModeInfo}";
-            nextStatusColor = new Color(0.35f, 0.95f, 0.78f);
-        }
-        else if (HadaMadrina.PlayerNearbyFairyCount > 0)
-        {
-            nextStatus = $"HADAS CERCANAS ({HadaMadrina.PlayerNearbyFairyCount}) · Recuperación +{HadaMadrina.PlayerRecoveryBonusPerSecond:0.0}/s";
-            nextStatusColor = new Color(0.72f, 0.96f, 1f);
-        }
-        else
-        {
-            nextStatus = $"Explora con cuidado · {powerModeInfo}";
-            nextStatusColor = Color.white;
-        }
+
+        string nextStatus = BuildStatus(out Color statusColor);
+        bool showStatus = !string.IsNullOrEmpty(nextStatus);
+        if (status.gameObject.activeSelf != showStatus) status.gameObject.SetActive(showStatus);
         if (nextStatus != lastStatusText)
         {
             lastStatusText = nextStatus;
             status.text = nextStatus;
-            status.color = nextStatusColor;
+            status.color = statusColor;
         }
+    }
 
-        string nextFeedback = "Entidades neutralizadas: " + (power != null ? power.DefeatedEntities : 0);
-        if (power != null)
-            nextFeedback += $"\nModo activo: {power.CurrentModeName} (Q o 1-3)";
-        if (thrower != null && thrower.HasImpactComparison)
-            nextFeedback += $"\nDiferencia del impacto previsto: {thrower.LastPredictionError:0.00} m";
-        if (thrower != null && thrower.leadTargeting)
-            nextFeedback += thrower.LeadSolutionValid ? "\nAnticipación: blanco en movimiento calculado" : "\nAnticipación activa · Apunta a una entidad";
-        if (nextFeedback != lastFeedbackText)
+    string BuildStatus(out Color color)
+    {
+        color = Color.white;
+        if (missions != null && missions.canEscapeToStart && StartZoneEscapeTrigger.IsPlayerInside)
         {
-            lastFeedbackText = nextFeedback;
-            feedback.text = nextFeedback;
+            if (StartZoneEscapeTrigger.IsPlayerCalm)
+            {
+                float remaining = Mathf.Max(0f, StartZoneEscapeTrigger.RequiredCalmSeconds - StartZoneEscapeTrigger.CalmTimer);
+                color = new Color(0.25f, 1f, 0.55f);
+                return $"ZONA SEGURA  ·  ESCAPANDO EN {remaining:0.0} s";
+            }
+            color = new Color(1f, 0.82f, 0.3f);
+            return "ZONA SEGURA  ·  Mantén la ansiedad bajo 25% durante 3 s";
         }
+        if (ProceduralLevelGenerator.IsGravityChangeEnabled && GravityEventManager.Instance != null && GravityEventManager.Instance.IsWarningActive)
+        {
+            color = new Color(0.6f, 0.82f, 1f);
+            string type = GravityEventManager.GetEventTypeName(GravityEventManager.Instance.PendingEventType);
+            return $"¡{type} EN {GravityEventManager.Instance.WarningCountdown:0.0} s!";
+        }
+        if (ProceduralLevelGenerator.IsGravityChangeEnabled && GravityEventManager.Instance != null && GravityEventManager.Instance.QueuedMultipleRotations > 0)
+        {
+            color = new Color(1f, 0.42f, 0.82f);
+            return $"GRAVEDAD MÚLTIPLE  ·  Próximo cambio en {Mathf.CeilToInt(GravityEventManager.Instance.NextMultipleRotationIn)} s";
+        }
+        if (ProceduralLevelGenerator.IsGravityChangeEnabled && GravityEventManager.Instance != null && GravityEventManager.Instance.IsTemporalActive)
+        {
+            color = new Color(0.75f, 0.58f, 1f);
+            return $"GRAVEDAD TEMPORAL  ·  {Mathf.CeilToInt(GravityEventManager.Instance.RemainingEventTime)} s";
+        }
+        if (ProceduralLevelGenerator.IsGravityChangeEnabled && GravityEventManager.Instance != null && GravityEventManager.Instance.IsGravityAltered)
+        {
+            color = new Color(1f, 0.4f, 0.72f);
+            return $"GRAVEDAD ABSOLUTA  ·  {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)}";
+        }
+        if (power != null && power.IsEmpowered)
+        {
+            color = power.CurrentModeColor;
+            return $"PASTILLA DE PODER  ·  {Mathf.CeilToInt(power.RemainingTime)} s";
+        }
+        if (SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsClimbing)
+        {
+            color = new Color(1f, 0.78f, 0.25f);
+            return $"ESCALANDO  ·  {SimplePlayerController.Instance.ClimbTimeRemaining:0.0} s";
+        }
+        if (HadaMadrina.IsPlayerInvulnerableToAnxiety)
+        {
+            color = new Color(1f, 0.94f, 0.45f);
+            return "BENDICIÓN DE HADAS  ·  INVULNERABLE A LA ANSIEDAD";
+        }
+        if (power != null && power.IsMeditationProtected)
+        {
+            color = new Color(0.25f, 0.9f, 1f);
+            return $"MEDITACIÓN ACTIVA  ·  {Mathf.CeilToInt(power.MeditationRemainingTime)} s";
+        }
+        if (anxiety != null && anxiety.IsCritical)
+        {
+            color = new Color(1f, 0.4f, 0.4f);
+            return "ANSIEDAD CRÍTICA  ·  Busca una pastilla o una zona segura";
+        }
+        if (anxiety != null && anxiety.currentRoom != null && anxiety.currentRoom.archetype == RoomArchetype.SafeRoom)
+        {
+            color = new Color(0.35f, 0.95f, 0.78f);
+            return "ZONA SEGURA  ·  Recuperando calma";
+        }
+        return "";
     }
 
     void UpdateContextActionPrompt()
@@ -325,44 +458,42 @@ public class GameplayStatusHUD : MonoBehaviour
         }
 
         float maxRange = (power != null ? power.interactionDistance : 3f) + 0.8f;
-        float camOffset = Vector3.Distance(cam.transform.position, transform.position);
-        RaycastHit[] hits = Physics.SphereCastAll(cam.transform.position, 0.25f, cam.transform.forward, maxRange + camOffset, ~0, QueryTriggerInteraction.Collide);
+        float cameraOffset = Vector3.Distance(cam.transform.position, transform.position);
+        RaycastHit[] hits = Physics.SphereCastAll(cam.transform.position, 0.25f, cam.transform.forward,
+            maxRange + cameraOffset, ~0, QueryTriggerInteraction.Collide);
         System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
 
-        string promptMsg = null;
+        string message = null;
         Color promptColor = Color.white;
-
         for (int i = 0; i < hits.Length; i++)
         {
             Collider col = hits[i].collider;
             if (col == null || col.transform.IsChildOf(transform)) continue;
-            float distToPlayer = Vector3.Distance(transform.position, col.transform.position);
-            if (distToPlayer > maxRange + 0.6f) continue;
+            if (Vector3.Distance(transform.position, col.transform.position) > maxRange + 0.6f) continue;
 
             GatitoTetrico cat = col.GetComponentInParent<GatitoTetrico>();
             if (cat != null)
             {
                 if (cat.IsHostile)
                 {
-                    bool canHit = power != null && power.IsEmpowered;
-                    promptMsg = canHit
-                        ? "[E] Atacar Gatito Tétrico (Hostil por pastillas)"
-                        : "¡Gatito Tétrico agresivo por las pastillas!";
+                    message = power != null && power.IsEmpowered
+                        ? "[E] Atacar Gatito Tétrico"
+                        : "Gatito Tétrico agresivo por las pastillas";
                     promptColor = new Color(1f, 0.38f, 0.38f);
                 }
                 else
                 {
                     string followTag = cat.IsFollowingPlayer ? " · Siguiéndote" : "";
-                    promptMsg = $"[E] Acariciar Gatito Tétrico (PET) · Fav: {cat.playerFavoritism:0}%{followTag}";
+                    message = $"[E] Acariciar Gatito Tétrico · Fav: {cat.playerFavoritism:0}%{followTag}";
                     promptColor = new Color(0.86f, 0.76f, 1f);
                 }
                 break;
             }
 
-            Keynote pad = col.GetComponentInParent<Keynote>();
-            if (pad != null)
+            Keynote panel = col.GetComponentInParent<Keynote>();
+            if (panel != null)
             {
-                promptMsg = "[E] Interactuar con Pad / Panel";
+                message = "[E] Interactuar con el panel";
                 promptColor = new Color(0.55f, 1f, 0.78f);
                 break;
             }
@@ -370,66 +501,63 @@ public class GameplayStatusHUD : MonoBehaviour
             CalmingPill pill = col.GetComponentInParent<CalmingPill>();
             if (pill != null && !pill.IsConsumed)
             {
-                promptMsg = $"[E] Consumir Pastilla de {pill.pillType}";
+                message = $"[E] Consumir pastilla de {pill.pillType}";
                 promptColor = new Color(0.75f, 1f, 0.88f);
                 break;
             }
 
-            // Si un muro sólido bloquea la vista antes de llegar a un interactuable, detener búsqueda
             if (col.gameObject.layer == 6 && !col.isTrigger) break;
         }
 
-        // Respaldo por proximidad inmediata para Pads/Paneles y Gatitos aunque no estén justo en el centro exacto
-        if (promptMsg == null)
+        if (message == null)
         {
             for (int i = 0; i < GatitoTetrico.ActiveGatitos.Count; i++)
             {
                 GatitoTetrico cat = GatitoTetrico.ActiveGatitos[i];
-                if (cat == null) continue;
-                if ((cat.transform.position - transform.position).sqrMagnitude <= 7.5f)
+                if (cat == null || (cat.transform.position - transform.position).sqrMagnitude > 7.5f) continue;
+                if (cat.IsHostile)
                 {
-                    if (cat.IsHostile)
-                    {
-                        promptMsg = "¡Gatito Tétrico agresivo por las pastillas!";
-                        promptColor = new Color(1f, 0.38f, 0.38f);
-                    }
-                    else
-                    {
-                        string followTag = cat.IsFollowingPlayer ? " · Siguiéndote" : "";
-                        promptMsg = $"[E] Acariciar Gatito Tétrico (PET) · Fav: {cat.playerFavoritism:0}%{followTag}";
-                        promptColor = new Color(0.86f, 0.76f, 1f);
-                    }
-                    break;
+                    message = "Gatito Tétrico agresivo por las pastillas";
+                    promptColor = new Color(1f, 0.38f, 0.38f);
                 }
+                else
+                {
+                    string followTag = cat.IsFollowingPlayer ? " · Siguiéndote" : "";
+                    message = $"[E] Acariciar Gatito Tétrico · Fav: {cat.playerFavoritism:0}%{followTag}";
+                    promptColor = new Color(0.86f, 0.76f, 1f);
+                }
+                break;
             }
         }
 
-        if (promptMsg == null)
+        if (message == null)
         {
-            Collider[] nearCols = Physics.OverlapSphere(transform.position, 2.8f, ~0, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < nearCols.Length; i++)
+            Collider[] nearby = Physics.OverlapSphere(transform.position, 2.8f, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < nearby.Length; i++)
             {
-                Keynote pad = nearCols[i].GetComponentInParent<Keynote>();
-                if (pad != null)
-                {
-                    promptMsg = "[E] Interactuar con Pad / Panel";
-                    promptColor = new Color(0.55f, 1f, 0.78f);
-                    break;
-                }
+                if (nearby[i].GetComponentInParent<Keynote>() == null) continue;
+                message = "[E] Interactuar con el panel";
+                promptColor = new Color(0.55f, 1f, 0.78f);
+                break;
             }
         }
 
-        if (promptMsg != null)
+        if (message == null)
         {
-            if (!actionPromptPanel.activeSelf) actionPromptPanel.SetActive(true);
-            actionPromptText.text = promptMsg;
-            actionPromptText.color = promptColor;
+            if (actionPromptPanel.activeSelf) actionPromptPanel.SetActive(false);
+            return;
         }
-        else if (actionPromptPanel.activeSelf)
-        {
-            actionPromptPanel.SetActive(false);
-        }
+
+        if (!actionPromptPanel.activeSelf) actionPromptPanel.SetActive(true);
+        actionPromptText.text = message;
+        actionPromptText.color = promptColor;
     }
 
-    void OnDestroy() { if (canvasObject != null) Destroy(canvasObject); }
+    void OnDestroy()
+    {
+        if (panelIconSprite != null) Destroy(panelIconSprite);
+        if (flashlightOnSprite != null) Destroy(flashlightOnSprite);
+        if (flashlightOffSprite != null) Destroy(flashlightOffSprite);
+        if (canvasObject != null) Destroy(canvasObject);
+    }
 }

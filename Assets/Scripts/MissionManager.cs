@@ -57,7 +57,7 @@ public class MissionManager : MonoBehaviour
         }
         canEscapeToStart = false;
         collectedKeynotes = 0;
-        currentMissionText = "MISIÓN: Explora el nivel y recolecta los paneles.";
+        currentMissionText = "MISIÓN: Busca y reúne los paneles.";
         currentMissionColor = Color.white;
         isMissionUIActive = true;
     }
@@ -119,43 +119,34 @@ public class MissionManager : MonoBehaviour
         if (keynote == null) return;
         collectedKeynotes++;
 
-        string title = !string.IsNullOrEmpty(keynote.storyTitle) ? keynote.storyTitle : "Nota Encontrada";
-        string story = !string.IsNullOrEmpty(keynote.storyText) ? keynote.storyText : "Fragmento de memoria recuperado.";
         PhobiaType phobia = keynote.associatedPhobia;
         KeynoteEventType evType = keynote.eventType;
 
-        string highlightInfo = "";
-        Color accentColor = new Color(0.4f, 0.8f, 1f); // Azul cielo por defecto
+        bool completedPanelSet = false;
 
         // Procesar según el evento exclusivo de la keynote (A, B o C)
         switch (evType)
         {
             case KeynoteEventType.RegistroNarrativo:
                 // Evento A: Lee parte de un registro (no genera trauma, no altera la misión)
-                accentColor = new Color(0.35f, 0.8f, 1f);
-                highlightInfo = "<color=#99E5FF>Registro archivado en tu bitácora personal.</color>";
                 break;
 
             case KeynoteEventType.FobiaPresuntiva:
                 // Evento B: La información provoca una Fobia Presuntiva (50% de efectividad)
-                accentColor = new Color(1f, 0.85f, 0.2f);
                 if (AnxietyManager.Instance != null)
                 {
                     AnxietyManager.Instance.AddTrauma(phobia, TraumaType.Presuntivo);
                 }
-                highlightInfo = $"<color=#FFEE33>Fobia Presuntiva: {phobia} (50% Efectividad - Temporal)</color>";
                 break;
 
             case KeynoteEventType.MisionExploracion:
                 // Evento C: Se le otorga una nueva directiva de misión
-                accentColor = new Color(0.35f, 1f, 0.45f);
                 string missionDesc = !string.IsNullOrEmpty(keynote.missionText)
                     ? keynote.missionText
                     : "Investiga los sectores inexplorados.";
                 currentMissionText = $"MISIÓN: {missionDesc} ({collectedKeynotes}/{totalKeynotes})";
                 currentMissionColor = new Color(1f, 0.85f, 0.3f);
                 isMissionUIActive = true;
-                highlightInfo = $"<color=#55FF88>Nueva Directiva: {missionDesc}</color>";
                 StopAllCoroutines();
                 break;
         }
@@ -163,12 +154,11 @@ public class MissionManager : MonoBehaviour
         // Si es la última keynote, SIEMPRE se asigna la misión final de escape hacia la Zona de Inicio
         if (collectedKeynotes >= totalKeynotes && totalKeynotes > 0)
         {
+            completedPanelSet = true;
             canEscapeToStart = true;
-            currentMissionText = "MISIÓN: ¡Todos los paneles recolectados! Regresa a la Zona Segura y mantente tranquilo 3 s para escapar.";
+            currentMissionText = "MISIÓN: Vuelve al inicio · ansiedad < 25% · 3 s.";
             currentMissionColor = new Color(0.2f, 1f, 0.2f); // Verde brillante
             isMissionUIActive = true;
-            highlightInfo = "<color=#33FF55>¡TODOS LOS PANELES REUNIDOS! Quédate tranquilo 3s en la Zona Segura para escapar.</color>";
-            accentColor = new Color(0.2f, 1f, 0.2f);
             StopAllCoroutines();
         }
 
@@ -182,10 +172,12 @@ public class MissionManager : MonoBehaviour
             GravityEventManager.Instance.StartGravityEvent((GravityEventType)Random.Range(0, 5));
         }
 
-        // Mostrar cuadro de diálogo compacto, estilizado y no invasivo
-        if (AnxietyUI.Instance != null)
+        // El contador inferior confirma cada panel; el aviso de regreso solo aparece al completar la colección.
+        if (completedPanelSet && AnxietyUI.Instance != null)
         {
-            AnxietyUI.Instance.MostrarDialogoKeynote(title, story, highlightInfo, accentColor);
+            AnxietyUI.Instance.MostrarNotificacionTrauma(
+                "¡PANELES COMPLETOS! Abre M, sigue el inicio cian y mantén la ansiedad bajo 25% durante 3 s.",
+                new Color(0.25f, 1f, 0.6f));
         }
 
         Destroy(keynote.gameObject);

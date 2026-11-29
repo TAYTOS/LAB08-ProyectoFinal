@@ -301,7 +301,7 @@ public class FlockManager : MonoBehaviour
         if (boundRoom != null)
         {
             Gizmos.color = Color.green;
-            Gizmos.DrawWireCube(boundRoom.FloorCenter, boundRoom.RoomSize);
+            Gizmos.DrawWireCube(boundRoom.FloorCenter, boundRoom.MovementBounds.size);
         }
         else if (boundaryType == BoundaryType.Sphere)
         {

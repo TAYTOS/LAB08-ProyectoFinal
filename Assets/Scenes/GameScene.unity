@@ -3307,8 +3307,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AudioManager
   musicaFondoClip: {fileID: 8300000, guid: 6313ff2a893fc3d4cb1abb261cf15df5, type: 3}
-  volumenMinMusicaFondo: 0.05
-  volumenMusicaFondo: 0.636
+  volumenMinMusicaFondo: 0.4
+  volumenMusicaFondo: 0.95
   latidosClip: {fileID: 8300000, guid: dda66e3f882871e4384991018e6455da, type: 3}
   umbralLatidos: 20
   volumenMaxLatidos: 1
