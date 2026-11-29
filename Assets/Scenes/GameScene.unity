@@ -2400,6 +2400,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4abaabeab9c8adf4b84e38e5b3828c02, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MinimapUI
+  enable2DMinimap: 0
   minimapSize: 100
   toggleKey: 27
 --- !u!4 &1377645961
@@ -3211,6 +3212,7 @@ MonoBehaviour:
   ceilingMaterial: {fileID: 0}
   keynotePrefab: {fileID: 1128958180616080711, guid: 03c22cbb43e919143bdf5b171a9a74ae, type: 3}
   numberOfKeynotes: 1
+  spawnLegacyEntities: 0
   enemyPrefabs:
   - {fileID: 3752832170189155273, guid: 9e076526ccbe8924a94bb32eaaf7def5, type: 3}
   - {fileID: 2706799682320172140, guid: 5a6b7c8d9e0f123456789abcdef43210, type: 3}
@@ -3224,9 +3226,16 @@ MonoBehaviour:
   spawnCienpiesPequenos: 1
   maniquiLuminosoPrefab: {fileID: 0}
   spawnManiquiLuminoso: 1
+  fantasmitaProtectorPrefab: {fileID: 0}
+  fantasmaCorrompidoPrefab: {fileID: 0}
+  maniquiGoalkeeperPrefab: {fileID: 0}
+  monstruoScaryPrefab: {fileID: 0}
+  demonioCaminarPrefab: {fileID: 0}
+  gatitoTetricoPrefab: {fileID: 0}
   generarArquitectura3D: 1
   probabilidadHabitacion3D: 0.85
   minimoHabitaciones3D: 2
+  enableEnvironmentObjects: 1
   objectPrefabs:
   - {fileID: 7362323266672293172, guid: b35dedcba4f488545983eb50a885bd84, type: 3}
   - {fileID: 5233006353902838768, guid: 225b34d067392c9458fab1749df97f58, type: 3}
@@ -3239,6 +3248,16 @@ MonoBehaviour:
   maxTotalObjects: 200
   minObjectScale: 0.5
   maxObjectScale: 4
+  ceilingObjectProbability: 0.25
+  wallObjectProbability: 0.25
+  enableGravityChangeMechanics: 0
+  enableClimbingMechanics: 0
+  usarGeneracion3DIsotropica: 1
+  isoGridSize: 34
+  usarGeneracion3DVolumetrica: 1
+  probabilidadCuartoRotado: 0.35
+  keynoteMinHeight: 1.2
+  keynoteMaxHeight: 3.2
   startRoomColor: {r: 0, g: 1, b: 0, a: 1}
   safeZoneColor: {r: 0, g: 0, b: 1, a: 1}
   showDebugZones: 1
@@ -3288,6 +3307,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AudioManager
   musicaFondoClip: {fileID: 8300000, guid: 6313ff2a893fc3d4cb1abb261cf15df5, type: 3}
+  volumenMinMusicaFondo: 0.05
   volumenMusicaFondo: 0.636
   latidosClip: {fileID: 8300000, guid: dda66e3f882871e4384991018e6455da, type: 3}
   umbralLatidos: 20
@@ -3514,12 +3534,23 @@ MonoBehaviour:
   groundCheckLayers:
     serializedVersion: 2
     m_Bits: 4294967295
+  maxClimbDuration: 3
+  climbSpeed: 3.2
+  climbStrafeSpeed: 2.2
+  wallCheckDistance: 0.65
+  climbAnxietyCostPerSecond: 14
+  climbableLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
   mouseSensitivity: 2
   playerCamera: {fileID: 0}
   isThirdPerson: 1
   cameraDistance: 3.5
   cameraHeight: 1.5
   cameraOffset: {x: 0.5, y: 0, z: 0}
+  sprintEffortThreshold: 2.5
+  sprintAnxietyPerSecond: 6
+  hyperventilationThreshold: 0.6
 --- !u!143 &1874451948
 CharacterController:
   m_ObjectHideFlags: 0

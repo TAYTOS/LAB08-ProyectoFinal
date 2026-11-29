@@ -21,7 +21,7 @@ public class MonstruoEntidad : MonoBehaviour
     public float attackRange = 2.2f;
     public float attackCooldown = 1.3f;
     public float damageToManiqui = 28f;
-    public float playerPushForce = 9.5f;
+    public float playerPushForce = 28f;
     public float playerHitAnxiety = 16f;
 
     private EnemyHealth health;
@@ -121,7 +121,7 @@ public class MonstruoEntidad : MonoBehaviour
             if (pDist <= sanityDrainRadius)
             {
                 float factor = Mathf.Clamp01(1f - pDist / sanityDrainRadius);
-                AnxietyManager.Instance.AddAnxiety(Mathf.Lerp(6f, maxSanityDrainPerSecond, factor) * dt);
+                AnxietyManager.Instance.AddAnxiety(Mathf.Lerp(6f, maxSanityDrainPerSecond, factor) * dt, AnxietySource.Entity);
             }
         }
 
@@ -145,7 +145,7 @@ public class MonstruoEntidad : MonoBehaviour
                 pushDir = (pushDir.sqrMagnitude > 0.01f ? pushDir.normalized : transform.forward) + spc.CurrentUpDirection * 0.35f;
                 spc.ApplyExternalPush(pushDir.normalized * playerPushForce);
                 spc.AddCameraShake(0.32f, 0.35f);
-                if (AnxietyManager.Instance != null) AnxietyManager.Instance.AddAnxiety(playerHitAnxiety);
+                if (AnxietyManager.Instance != null) AnxietyManager.Instance.AddAnxiety(playerHitAnxiety, AnxietySource.Entity);
             }
         }
         else if (nearestManiqui != null)
@@ -183,9 +183,12 @@ public class MonstruoEntidad : MonoBehaviour
 
         if (dir.sqrMagnitude > 0.01f)
         {
-            if (!Physics.Raycast(pos + surfaceNormal * 0.9f, dir, 1.0f, 1 << 6, QueryTriggerInteraction.Ignore))
+            Vector3 nextPos = pos + dir * (currentSpeed * dt);
+            bool wallAhead = Physics.Raycast(pos + surfaceNormal * 0.9f, dir, 1.0f, 1 << 6, QueryTriggerInteraction.Ignore);
+            bool floorAhead = Physics.Raycast(nextPos + surfaceNormal * 1.0f, -surfaceNormal, out RaycastHit floorHit, 10f, 1 << 6, QueryTriggerInteraction.Ignore);
+            if (!wallAhead && floorAhead)
             {
-                transform.position += dir * (currentSpeed * dt);
+                transform.position = Vector3.MoveTowards(nextPos, floorHit.point + surfaceNormal * 0.05f, 16f * dt);
             }
             else
             {
@@ -193,6 +196,10 @@ public class MonstruoEntidad : MonoBehaviour
             }
             Quaternion rot = Quaternion.LookRotation(dir, surfaceNormal);
             transform.rotation = Quaternion.Slerp(transform.rotation, rot, dt * 5f);
+        }
+        else if (Physics.Raycast(pos + surfaceNormal * 1.1f, -surfaceNormal, out RaycastHit idleFloorHit, 12f, 1 << 6, QueryTriggerInteraction.Ignore))
+        {
+            transform.position = Vector3.MoveTowards(pos, idleFloorHit.point + surfaceNormal * 0.05f, 14f * dt);
         }
     }
 

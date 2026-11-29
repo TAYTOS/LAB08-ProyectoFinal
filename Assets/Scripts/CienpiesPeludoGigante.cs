@@ -286,7 +286,7 @@ public class CienpiesPeludoGigante : MonoBehaviour
             }
         }
 
-        if (rutaPasillos.Count > 0)
+        if (rutaPasillos.Count > 0 && agent != null && agent.enabled && agent.isOnNavMesh)
         {
             waypointActual = 0;
             agent.SetDestination(rutaPasillos[0]);

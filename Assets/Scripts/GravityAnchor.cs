@@ -109,6 +109,11 @@ public class GravityAnchor : MonoBehaviour
 
     void Update()
     {
+        if (!ProceduralLevelGenerator.IsGravityChangeEnabled)
+        {
+            playerInRange = false;
+            return;
+        }
         if (Time.timeScale <= 0f) return;
 
         // Rotación sutil del núcleo y pulso de la flecha

@@ -222,7 +222,8 @@ public class CienpiesPequeno : MonoBehaviour
 
             if (NavMesh.SamplePosition(destinoCandidato, out NavMeshHit hit, 3f, NavMesh.AllAreas))
             {
-                agent.SetDestination(hit.position);
+                if (agent != null && agent.enabled && agent.isOnNavMesh)
+                    agent.SetDestination(hit.position);
                 return;
             }
         }

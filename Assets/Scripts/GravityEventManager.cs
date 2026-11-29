@@ -134,6 +134,7 @@ public class GravityEventManager : MonoBehaviour
 
     void Update()
     {
+        if (!ProceduralLevelGenerator.IsGravityChangeEnabled) return;
         if (Time.timeScale <= 0f || OptionsMenuUI.IsOpen || GameIntroductionUI.IsOpen
             || OptionsMenuUI.EscapeConsumedThisFrame) return;
 
@@ -215,6 +216,7 @@ public class GravityEventManager : MonoBehaviour
 
     public void StartGravityEvent(GravityEventType eventType)
     {
+        if (!ProceduralLevelGenerator.IsGravityChangeEnabled) return;
         IsWarningActive = false;
         IsTemporalActive = false;
         multipleQueue.Clear();

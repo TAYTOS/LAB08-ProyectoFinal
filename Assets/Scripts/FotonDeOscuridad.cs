@@ -128,7 +128,7 @@ public class FotonDeOscuridad : MonoBehaviour
             float pDistSq = (spc.transform.position - pos).sqrMagnitude;
             if (pDistSq <= closeAnxietyRadius * closeAnxietyRadius)
             {
-                AnxietyManager.Instance.AddAnxiety(closeAnxietyPerSecond * dt);
+                AnxietyManager.Instance.AddAnxiety(closeAnxietyPerSecond * dt, AnxietySource.Entity);
             }
         }
 

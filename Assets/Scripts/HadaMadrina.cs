@@ -220,9 +220,9 @@ public class HadaMadrina : MonoBehaviour
     void UpdateFairyAnxiety(float dt)
     {
         bool hostileNear = false;
+        float rSq = hostileDetectionRadius * hostileDetectionRadius;
         if (EntityManager.Instance != null)
         {
-            float rSq = hostileDetectionRadius * hostileDetectionRadius;
             var entities = EntityManager.Instance.activeEntities;
             for (int i = 0; i < entities.Count; i++)
             {
@@ -237,10 +237,39 @@ public class HadaMadrina : MonoBehaviour
                 }
             }
         }
+        if (!hostileNear)
+        {
+            for (int i = 0; i < GatitoTetrico.ActiveGatitos.Count; i++)
+            {
+                GatitoTetrico cat = GatitoTetrico.ActiveGatitos[i];
+                if (cat != null && cat.IsHostile && (cat.transform.position - transform.position).sqrMagnitude <= rSq)
+                {
+                    hostileNear = true;
+                    break;
+                }
+            }
+        }
 
         int peers = Mathf.Max(0, NearbyGroupCount - 1);
         float supportProtection = Mathf.Min(0.85f, peers * peerSupportPerFairy);
         float peerCalm = peers * peerCalmBonusPerFairy;
+
+        // El Fantasmita Protector cercano actúa como guardia de las hadas (reduce miedo 75% y las calma)
+        bool protectorNear = false;
+        for (int i = 0; i < FantasmitaProtector.ActiveProtectors.Count; i++)
+        {
+            FantasmitaProtector fp = FantasmitaProtector.ActiveProtectors[i];
+            if (fp != null && (fp.transform.position - transform.position).sqrMagnitude <= 100f)
+            {
+                protectorNear = true;
+                break;
+            }
+        }
+        if (protectorNear)
+        {
+            supportProtection = Mathf.Max(supportProtection, 0.75f);
+            peerCalm += 8f;
+        }
 
         if (hostileNear)
         {
@@ -327,6 +356,33 @@ public class HadaMadrina : MonoBehaviour
                         sepSum += (diffPlayer / pDist) * (1f - pDist / 2.2f) * 1.4f;
                     }
                 }
+            }
+        }
+
+        // Considerar al Fantasmita Protector cercano como guía/guardián de las hadas
+        FantasmitaProtector nearestProtector = null;
+        float bestProtSq = 196f; // 14m
+        for (int i = 0; i < FantasmitaProtector.ActiveProtectors.Count; i++)
+        {
+            FantasmitaProtector fp = FantasmitaProtector.ActiveProtectors[i];
+            if (fp == null) continue;
+            float dSq = (fp.transform.position - pos).sqrMagnitude;
+            if (dSq < bestProtSq)
+            {
+                bestProtSq = dSq;
+                nearestProtector = fp;
+            }
+        }
+        if (nearestProtector != null)
+        {
+            Vector3 diffProt = pos - nearestProtector.transform.position;
+            float pDist = Mathf.Sqrt(bestProtSq);
+            neighbors++;
+            alignSum += nearestProtector.CurrentVelocity;
+            cohSum += nearestProtector.transform.position;
+            if (pDist < 1.8f && pDist > 0.01f)
+            {
+                sepSum += (diffProt / pDist) * (1f - pDist / 1.8f) * 1.2f;
             }
         }
 

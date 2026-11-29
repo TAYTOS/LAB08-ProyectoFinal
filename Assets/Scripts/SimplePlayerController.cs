@@ -64,6 +64,8 @@ public class SimplePlayerController : MonoBehaviour
     public float hyperventilationThreshold = 0.6f;
 
     private float continuousSprintTime = 0f;
+    private bool wasGroundedLastFrame = true;
+    private float airborneTime = 0f;
     private float shakeTimer = 0f;
     private float shakeIntensity = 0f;
     private float baseCameraFov = 60f;
@@ -87,6 +89,7 @@ public class SimplePlayerController : MonoBehaviour
 
     public Vector3 CurrentGravityDirection => gravityDirection;
     public Vector3 CurrentUpDirection => -gravityDirection;
+    public bool IsSprintFatigued => continuousSprintTime >= sprintEffortThreshold;
     public bool IsFlashlightOn => flashlight != null && flashlight.enabled;
     public Transform FlashlightTransform => flashlight != null ? flashlight.transform : playerCamera;
     public static SimplePlayerController Instance { get; private set; }
@@ -460,8 +463,9 @@ public class SimplePlayerController : MonoBehaviour
         }
 
         // Detección y lógica de escalada en pared relativa a la gravedad activa (upDir)
-        bool wallInFront = TryDetectClimbableWall(upDir, out RaycastHit wallHit);
-        bool wantsClimb = jumpHeld && climbTimeRemaining > 0f && (!isGrounded || (z > 0.1f && spaceHoldTime >= 0.08f));
+        RaycastHit wallHit = default;
+        bool wallInFront = ProceduralLevelGenerator.IsClimbingEnabled && TryDetectClimbableWall(upDir, out wallHit);
+        bool wantsClimb = ProceduralLevelGenerator.IsClimbingEnabled && jumpHeld && climbTimeRemaining > 0f && (!isGrounded || (z > 0.1f && spaceHoldTime >= 0.08f));
 
         if (wantsClimb && wallInFront)
         {
@@ -538,10 +542,38 @@ public class SimplePlayerController : MonoBehaviour
 
         // Aplicar gravedad en la dirección activa
         velocity += gravityDirection * (gravMag * Time.deltaTime);
+        float preMoveFallSpeed = Vector3.Dot(velocity, gravityDirection);
 
         // Unificar movimiento horizontal (en el plano de la gravedad actual) y vertical en una sola llamada
         Vector3 totalMovement = (move * currentSpeed + velocity) * Time.deltaTime;
         CollisionFlags flags = controller.Move(totalMovement);
+
+        bool groundedNow = isGrounded || (flags & CollisionFlags.Below) != 0;
+
+        // 1. Mantenerse mucho tiempo en el aire genera un poco de ansiedad progresiva
+        if (!groundedNow && !IsClimbing && mantleTimer <= 0f)
+        {
+            airborneTime += Time.deltaTime;
+            if (airborneTime > 1.2f && Time.timeSinceLevelLoad > 4f && AnxietyManager.Instance != null)
+            {
+                float airRate = Mathf.Lerp(3.5f, 9f, Mathf.Clamp01((airborneTime - 1.2f) / 3.5f));
+                AnxietyManager.Instance.AddAnxiety(airRate * Time.deltaTime, AnxietySource.Environment);
+            }
+        }
+        else
+        {
+            airborneTime = 0f;
+        }
+
+        // 2. Caer con velocidad genera bastante ansiedad (simulando daño de caída proporcional a la velocidad)
+        if (!wasGroundedLastFrame && groundedNow && Time.timeSinceLevelLoad > 4f && preMoveFallSpeed >= 10.5f)
+        {
+            float shakeAmp = Mathf.Clamp((preMoveFallSpeed - 10f) * 0.048f, 0.18f, 0.58f);
+            AddCameraShake(shakeAmp, 0.35f);
+            if (AnxietyManager.Instance != null)
+                AnxietyManager.Instance.NotifyHeavyFallImpact(preMoveFallSpeed);
+        }
+        wasGroundedLastFrame = groundedNow;
 
         // Si choca contra un techo (en sentido upDir) mientras salta, cancelar la inercia ascendente
         if (Vector3.Dot(velocity, upDir) > 0f)

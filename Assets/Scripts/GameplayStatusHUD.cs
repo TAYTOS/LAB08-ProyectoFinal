@@ -13,6 +13,9 @@ public class GameplayStatusHUD : MonoBehaviour
 
     GameObject canvasObject;
     RectTransform stack;
+    Image nightVisionOverlay;
+    GameObject actionPromptPanel;
+    Text actionPromptText;
     Text counter, mission, status, feedback;
     MissionManager missions;
     PlayerPowerState power;
@@ -31,6 +34,35 @@ public class GameplayStatusHUD : MonoBehaviour
         CanvasScaler scaler = canvasObject.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1280, 720); scaler.matchWidthOrHeight = 0.5f;
+
+        GameObject nvObj = new GameObject("NightVisionOverlay", typeof(RectTransform), typeof(Image));
+        nvObj.transform.SetParent(canvas.transform, false);
+        RectTransform nvRt = nvObj.GetComponent<RectTransform>();
+        nvRt.anchorMin = Vector2.zero; nvRt.anchorMax = Vector2.one;
+        nvRt.offsetMin = Vector2.zero; nvRt.offsetMax = Vector2.zero;
+        nightVisionOverlay = nvObj.GetComponent<Image>();
+        nightVisionOverlay.color = new Color(0.16f, 0.95f, 0.42f, 0f);
+        nightVisionOverlay.raycastTarget = false;
+        nvObj.SetActive(false);
+
+        // Panel indicador de acción contextual (Gato PET, Pads/Paneles y Pastillas)
+        actionPromptPanel = new GameObject("ActionPromptPanel", typeof(RectTransform), typeof(Image));
+        actionPromptPanel.transform.SetParent(canvas.transform, false);
+        RectTransform apRt = actionPromptPanel.GetComponent<RectTransform>();
+        apRt.anchorMin = new Vector2(0.5f, 0.34f);
+        apRt.anchorMax = new Vector2(0.5f, 0.34f);
+        apRt.pivot = new Vector2(0.5f, 0.5f);
+        apRt.sizeDelta = new Vector2(460f, 38f);
+        Image apBg = actionPromptPanel.GetComponent<Image>();
+        apBg.color = new Color(0.03f, 0.05f, 0.06f, 0.86f);
+        apBg.raycastTarget = false;
+        actionPromptText = AddText("ActionPromptText", actionPromptPanel.transform, 16, FontStyle.Bold);
+        actionPromptText.alignment = TextAnchor.MiddleCenter;
+        RectTransform aptRt = actionPromptText.rectTransform;
+        aptRt.anchorMin = Vector2.zero; aptRt.anchorMax = Vector2.one;
+        aptRt.offsetMin = new Vector2(10f, 4f); aptRt.offsetMax = new Vector2(-10f, -4f);
+        actionPromptPanel.SetActive(false);
+
         stack = new GameObject("Objective and controls", typeof(RectTransform)).GetComponent<RectTransform>();
         stack.SetParent(canvas.transform, false);
         stack.anchorMin = stack.anchorMax = stack.pivot = Vector2.zero;
@@ -48,8 +80,10 @@ public class GameplayStatusHUD : MonoBehaviour
         AddLayout(ControlsPanelRect.gameObject, 13, 7);
         status = AddText("Current state", ControlsPanelRect, 18, FontStyle.Bold);
         Text controls = AddText("Controls", ControlsPanelRect, 15, FontStyle.Normal);
-        controls.text = "E: interactuar / atacar | Q / 1-3: pastillas | F: linterna | M: mapa | Espacio en pared: escalar\n" +
-            "Clic derecho: apuntar | Clic izquierdo / G: lanzar | K / Shift+K: gravedad (Temp/Abs)\n" +
+        string climbHint = ProceduralLevelGenerator.IsClimbingEnabled ? " | Espacio en pared: escalar" : "";
+        string gravHint = ProceduralLevelGenerator.IsGravityChangeEnabled ? " | K / Shift+K: gravedad (Temp/Abs)" : "";
+        controls.text = $"E: interactuar / atacar / pet | Q / 1-3: pastillas | F: linterna | M: mapa{climbHint}\n" +
+            $"Clic derecho: apuntar | Clic izquierdo / G: lanzar{gravHint}\n" +
             "T: anticipar blanco | Esc: pausa, ayuda y opciones";
         feedback = AddText("Gameplay feedback", ControlsPanelRect, 15, FontStyle.Normal);
         feedback.color = new Color(0.8f, 0.9f, 0.86f);
@@ -150,6 +184,25 @@ public class GameplayStatusHUD : MonoBehaviour
             mission.color = missions.currentMissionColor;
         }
 
+        if (nightVisionOverlay != null)
+        {
+            bool nvOn = power != null && power.IsNightVisionActive;
+            if (nvOn)
+            {
+                if (!nightVisionOverlay.gameObject.activeSelf) nightVisionOverlay.gameObject.SetActive(true);
+                float alpha = 0.11f;
+                if (power.NightVisionRemainingTime < 3f)
+                    alpha *= 0.6f + 0.4f * Mathf.Sin(Time.time * 18f);
+                nightVisionOverlay.color = new Color(0.16f, 0.95f, 0.42f, alpha);
+            }
+            else if (nightVisionOverlay.gameObject.activeSelf)
+            {
+                nightVisionOverlay.gameObject.SetActive(false);
+            }
+        }
+
+        UpdateContextActionPrompt();
+
         bool empowered = power != null && power.IsEmpowered;
         string powerModeInfo = power != null ? $"[Poder: {power.currentPowerMode} ({power.CurrentDamage} Daño)]" : "";
         string nextStatus;
@@ -199,6 +252,11 @@ public class GameplayStatusHUD : MonoBehaviour
             nextStatus = $"MEDITACIÓN ACTIVA: {Mathf.CeilToInt(power.MeditationRemainingTime)} s · Protección 95% ansiedad";
             nextStatusColor = new Color(0.25f, 0.9f, 1f);
         }
+        else if (power != null && power.IsNightVisionActive)
+        {
+            nextStatus = $"VISIÓN NOCTURNA ACTIVA: {Mathf.CeilToInt(power.NightVisionRemainingTime)} s · Oscuridad revelada";
+            nextStatusColor = new Color(0.55f, 1f, 0.72f);
+        }
         else if (SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsClimbing)
         {
             nextStatus = $"ESCALANDO PARED: {SimplePlayerController.Instance.ClimbTimeRemaining:0.0} s · (+Ansiedad)";
@@ -247,6 +305,129 @@ public class GameplayStatusHUD : MonoBehaviour
         {
             lastFeedbackText = nextFeedback;
             feedback.text = nextFeedback;
+        }
+    }
+
+    void UpdateContextActionPrompt()
+    {
+        if (actionPromptPanel == null || actionPromptText == null) return;
+        if (Time.timeScale <= 0f || OptionsMenuUI.IsOpen || GameIntroductionUI.IsOpen || (anxiety != null && anxiety.isDead))
+        {
+            if (actionPromptPanel.activeSelf) actionPromptPanel.SetActive(false);
+            return;
+        }
+
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            if (actionPromptPanel.activeSelf) actionPromptPanel.SetActive(false);
+            return;
+        }
+
+        float maxRange = (power != null ? power.interactionDistance : 3f) + 0.8f;
+        float camOffset = Vector3.Distance(cam.transform.position, transform.position);
+        RaycastHit[] hits = Physics.SphereCastAll(cam.transform.position, 0.25f, cam.transform.forward, maxRange + camOffset, ~0, QueryTriggerInteraction.Collide);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        string promptMsg = null;
+        Color promptColor = Color.white;
+
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider col = hits[i].collider;
+            if (col == null || col.transform.IsChildOf(transform)) continue;
+            float distToPlayer = Vector3.Distance(transform.position, col.transform.position);
+            if (distToPlayer > maxRange + 0.6f) continue;
+
+            GatitoTetrico cat = col.GetComponentInParent<GatitoTetrico>();
+            if (cat != null)
+            {
+                if (cat.IsHostile)
+                {
+                    bool canHit = power != null && power.IsEmpowered;
+                    promptMsg = canHit
+                        ? "[E] Atacar Gatito Tétrico (Hostil por pastillas)"
+                        : "¡Gatito Tétrico agresivo por las pastillas!";
+                    promptColor = new Color(1f, 0.38f, 0.38f);
+                }
+                else
+                {
+                    string followTag = cat.IsFollowingPlayer ? " · Siguiéndote" : "";
+                    promptMsg = $"[E] Acariciar Gatito Tétrico (PET) · Fav: {cat.playerFavoritism:0}%{followTag}";
+                    promptColor = new Color(0.86f, 0.76f, 1f);
+                }
+                break;
+            }
+
+            Keynote pad = col.GetComponentInParent<Keynote>();
+            if (pad != null)
+            {
+                promptMsg = "[E] Interactuar con Pad / Panel";
+                promptColor = new Color(0.55f, 1f, 0.78f);
+                break;
+            }
+
+            CalmingPill pill = col.GetComponentInParent<CalmingPill>();
+            if (pill != null && !pill.IsConsumed)
+            {
+                promptMsg = $"[E] Consumir Pastilla de {pill.pillType}";
+                promptColor = new Color(0.75f, 1f, 0.88f);
+                break;
+            }
+
+            // Si un muro sólido bloquea la vista antes de llegar a un interactuable, detener búsqueda
+            if (col.gameObject.layer == 6 && !col.isTrigger) break;
+        }
+
+        // Respaldo por proximidad inmediata para Pads/Paneles y Gatitos aunque no estén justo en el centro exacto
+        if (promptMsg == null)
+        {
+            for (int i = 0; i < GatitoTetrico.ActiveGatitos.Count; i++)
+            {
+                GatitoTetrico cat = GatitoTetrico.ActiveGatitos[i];
+                if (cat == null) continue;
+                if ((cat.transform.position - transform.position).sqrMagnitude <= 7.5f)
+                {
+                    if (cat.IsHostile)
+                    {
+                        promptMsg = "¡Gatito Tétrico agresivo por las pastillas!";
+                        promptColor = new Color(1f, 0.38f, 0.38f);
+                    }
+                    else
+                    {
+                        string followTag = cat.IsFollowingPlayer ? " · Siguiéndote" : "";
+                        promptMsg = $"[E] Acariciar Gatito Tétrico (PET) · Fav: {cat.playerFavoritism:0}%{followTag}";
+                        promptColor = new Color(0.86f, 0.76f, 1f);
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (promptMsg == null)
+        {
+            Collider[] nearCols = Physics.OverlapSphere(transform.position, 2.8f, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < nearCols.Length; i++)
+            {
+                Keynote pad = nearCols[i].GetComponentInParent<Keynote>();
+                if (pad != null)
+                {
+                    promptMsg = "[E] Interactuar con Pad / Panel";
+                    promptColor = new Color(0.55f, 1f, 0.78f);
+                    break;
+                }
+            }
+        }
+
+        if (promptMsg != null)
+        {
+            if (!actionPromptPanel.activeSelf) actionPromptPanel.SetActive(true);
+            actionPromptText.text = promptMsg;
+            actionPromptText.color = promptColor;
+        }
+        else if (actionPromptPanel.activeSelf)
+        {
+            actionPromptPanel.SetActive(false);
         }
     }
 

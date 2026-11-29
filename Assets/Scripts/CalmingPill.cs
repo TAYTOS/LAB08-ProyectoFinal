@@ -25,7 +25,10 @@ public class CalmingPill : MonoBehaviour
         {
             player.SetPowerMode(pillPowerType);
         }
-        player.ActivatePill(pillType, duration > 0f ? duration : player.CurrentDuration);
+        float effectiveDuration = duration > 0f
+            ? duration
+            : (pillType == PillType.Luz ? player.duracionVisionNocturna : player.CurrentDuration);
+        player.ActivatePill(pillType, effectiveDuration);
         gameObject.SetActive(false);
         Destroy(gameObject);
         return true;
@@ -53,6 +56,10 @@ public class CalmingPill : MonoBehaviour
                 mainColor = new Color(1f, 0.85f, 0.28f); // Dorado cálido
                 emitColor = new Color(0.85f, 0.65f, 0.1f);
                 break;
+            case PillType.Luz:
+                mainColor = new Color(0.88f, 1f, 0.82f); // Blanco-verde luminoso
+                emitColor = new Color(0.95f, 1.35f, 0.9f);
+                break;
             case PillType.Poder:
             default:
                 mainColor = new Color(0.18f, 1f, 0.52f); // Verde energético
@@ -70,6 +77,16 @@ public class CalmingPill : MonoBehaviour
         CalmingPill pill = capsule.AddComponent<CalmingPill>();
         pill.pillType = type;
         pill.pillPowerType = mode;
+
+        if (type == PillType.Luz)
+        {
+            Light glow = capsule.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(0.75f, 1f, 0.82f);
+            glow.range = 3.6f;
+            glow.intensity = 2.0f;
+            glow.shadows = LightShadows.None;
+        }
         return pill;
     }
 

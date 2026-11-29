@@ -12,6 +12,14 @@ public enum TraumaType
     Efectivo    // Highlight Rojo, 100% de efectividad, aumenta ansiedad al obtenerlo (+35), se cura al mantenerse estable bajo sus efectos
 }
 
+public enum AnxietySource
+{
+    Environment,
+    Entity,
+    ObjectEntity,
+    Trauma
+}
+
 [System.Serializable]
 public class ActiveTrauma
 {
@@ -70,17 +78,73 @@ public class AnxietyManager : MonoBehaviour
     private EnemyAIController gazedEntity;
     private float gazeDuration;
 
-    public void AddAnxiety(float amount)
+    private struct AnxietyHistorySample
     {
-        if (isDead || (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsEmpowered)) return;
-        HadaMadrina.UpdateGlobalPlayerFairyBuff();
-        if (HadaMadrina.IsPlayerInvulnerableToAnxiety) return; // Buff de 25+ Hadas Madrinas en 5m
+        public float time;
+        public float anxiety;
+    }
+
+    private readonly List<AnxietyHistorySample> anxietyHistory = new List<AnxietyHistorySample>();
+    private float nextHistorySampleTime = 0f;
+    private float lastEntityAnxietyTime = -100f;
+    private float objectEntityGainWindow = 0f;
+    private float highAnxietyAbove75Seconds = 0f;
+    private bool reachedSprintFatigueRecently = false;
+    private float lastSprintFatigueTime = -100f;
+    private float darkZoneSeconds = 0f;
+    private float smallRoomSeconds = 0f;
+    private float largeRoomSeconds = 0f;
+    private float nextEffectivePhobiaUnlockTime = 0f;
+
+    public void AddAnxiety(float amount, AnxietySource source = AnxietySource.Environment, bool ignoreProtections = false)
+    {
+        if (isDead) return;
         float gain = Mathf.Max(0f, amount);
-        if (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsMeditationProtected)
+        if (!ignoreProtections)
         {
-            gain *= 0.05f; // Pastilla de meditación: protege la subida de ansiedad en un 95%
+            if (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsEmpowered) return;
+            HadaMadrina.UpdateGlobalPlayerFairyBuff();
+            if (HadaMadrina.IsPlayerInvulnerableToAnxiety) return; // Buff de 25+ Hadas Madrinas en 5m
+            if (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsMeditationProtected)
+            {
+                gain *= 0.05f; // Pastilla de meditación: protege la subida de ansiedad en un 95%
+            }
+        }
+        if (gain > 0f)
+        {
+            if (source == AnxietySource.Entity)
+                lastEntityAnxietyTime = Time.time;
+            else if (source == AnxietySource.ObjectEntity)
+            {
+                lastEntityAnxietyTime = Time.time;
+                objectEntityGainWindow = Mathf.Min(100f, objectEntityGainWindow + gain);
+            }
+            else if (source == AnxietySource.Trauma)
+            {
+                // El salto de +35 por adquirir un trauma NO debe contar como ganancia para encadenar otras fobias
+                for (int i = 0; i < anxietyHistory.Count; i++)
+                {
+                    var s = anxietyHistory[i];
+                    s.anxiety = Mathf.Min(maxAnxiety, s.anxiety + gain);
+                    anxietyHistory[i] = s;
+                }
+            }
         }
         currentAnxiety = Mathf.Clamp(currentAnxiety + gain, 0f, maxAnxiety);
+    }
+
+    public void NotifyHeavyFallImpact(float impactSpeed)
+    {
+        // Ansiedad fuerte simulando daño de caída: crece de forma no lineal con la velocidad de impacto
+        float fallAnxiety = Mathf.Clamp(Mathf.Pow(Mathf.Max(0f, impactSpeed - 9.5f), 1.45f) * 3.2f, 12f, 65f);
+        AddAnxiety(fallAnxiety, AnxietySource.Environment);
+        LastFearReason = "Impacto de caída a gran velocidad";
+
+        // Gran daño de caída (>= 17.5 m/s) desbloquea Vértigo de forma efectiva
+        if (impactSpeed >= 17.5f && (!HasTrauma(PhobiaType.Vertigo) || GetPhobiaEffectiveness(PhobiaType.Vertigo) < 1f))
+        {
+            InflictEffectiveTrauma(PhobiaType.Vertigo, "Gran impacto de caída desde altura");
+        }
     }
 
     public void Calm(float amount)
@@ -171,7 +235,8 @@ public class AnxietyManager : MonoBehaviour
             {
                 existing.type = TraumaType.Efectivo;
                 existing.timeStableUnderEffect = 0f;
-                AddAnxiety(35f); // Incremento considerable inmediato de ansiedad
+                AddAnxiety(35f, AnxietySource.Trauma); // Incremento considerable inmediato de ansiedad (sin encadenar fobias)
+                nextEffectivePhobiaUnlockTime = Time.time + 15f;
                 if (AnxietyUI.Instance != null)
                 {
                     AnxietyUI.Instance.MostrarNotificacionTrauma($"¡TRAUMA ELEVADO A EFECTIVO: {phobia} (+35 Ansiedad)!", new Color(1f, 0.2f, 0.2f));
@@ -186,7 +251,8 @@ public class AnxietyManager : MonoBehaviour
 
         if (type == TraumaType.Efectivo)
         {
-            AddAnxiety(35f); // Aumento considerable del nivel de ansiedad
+            AddAnxiety(35f, AnxietySource.Trauma); // Aumento considerable del nivel de ansiedad (sin encadenar fobias)
+            nextEffectivePhobiaUnlockTime = Time.time + 15f;
             if (AnxietyUI.Instance != null)
             {
                 AnxietyUI.Instance.MostrarNotificacionTrauma($"¡NUEVO TRAUMA EFECTIVO: {phobia} (+35 Ansiedad)!", new Color(1f, 0.2f, 0.2f));
@@ -274,17 +340,167 @@ public class AnxietyManager : MonoBehaviour
         }
     }
 
+    bool IsExposedToHeightDrop()
+    {
+        SimplePlayerController spc = SimplePlayerController.Instance;
+        if (spc == null) return false;
+        Vector3 grav = spc.CurrentGravityDirection.normalized;
+        Vector3 fwd = Vector3.ProjectOnPlane(spc.transform.forward, -grav).normalized;
+        Vector3 probeAhead = spc.transform.position + fwd * 1.6f;
+        if (Physics.Raycast(probeAhead, grav, out RaycastHit hitAhead, 18f, 1 << 6, QueryTriggerInteraction.Ignore))
+        {
+            if (hitAhead.distance >= 4.5f) return true;
+        }
+        if (Physics.Raycast(spc.transform.position, grav, out RaycastHit hitBelow, 18f, 1 << 6, QueryTriggerInteraction.Ignore))
+        {
+            if (hitBelow.distance >= 4.5f) return true;
+        }
+        return false;
+    }
+
+    int CountNearbyGhosts(float radius)
+    {
+        int count = 0;
+        float rSq = radius * radius;
+        Vector3 p = transform.position;
+        for (int i = 0; i < FantasmitaProtector.ActiveProtectors.Count; i++)
+        {
+            var g = FantasmitaProtector.ActiveProtectors[i];
+            if (g != null && (g.transform.position - p).sqrMagnitude <= rSq) count++;
+        }
+        FantasmaCorrompido[] corrupted = Object.FindObjectsByType<FantasmaCorrompido>(FindObjectsSortMode.None);
+        for (int i = 0; i < corrupted.Length; i++)
+        {
+            if (corrupted[i] != null && (corrupted[i].transform.position - p).sqrMagnitude <= rSq) count++;
+        }
+        return count;
+    }
+
+    float GetAnxietyGainOverWindow(float windowSeconds)
+    {
+        float cutoff = Time.time - windowSeconds;
+        float minAnx = currentAnxiety;
+        for (int i = 0; i < anxietyHistory.Count; i++)
+        {
+            if (anxietyHistory[i].time >= cutoff && anxietyHistory[i].anxiety < minAnx)
+                minAnx = anxietyHistory[i].anxiety;
+        }
+        return Mathf.Max(0f, currentAnxiety - minAnx);
+    }
+
+    void EvaluatePhobiaUnlocks()
+    {
+        if (isDead || currentRoom == null || currentRoom.archetype == RoomArchetype.SafeRoom)
+        {
+            darkZoneSeconds = 0f;
+            smallRoomSeconds = 0f;
+            largeRoomSeconds = 0f;
+            return;
+        }
+        if (Time.timeSinceLevelLoad < 5f) return; // Gracia inicial al spawnear el nivel
+
+        float now = Time.time;
+        float dt = Time.deltaTime;
+        if (now >= nextHistorySampleTime)
+        {
+            nextHistorySampleTime = now + 0.25f;
+            anxietyHistory.Add(new AnxietyHistorySample { time = now, anxiety = currentAnxiety });
+            while (anxietyHistory.Count > 0 && now - anxietyHistory[0].time > 22f)
+                anxietyHistory.RemoveAt(0);
+        }
+
+        // Acumuladores de permanencia en el entorno correspondiente
+        bool inDarkZone = currentRoom.illuminationLevel < 0.35f && (PlayerPowerState.Instance == null || !PlayerPowerState.Instance.IsNightVisionActive);
+        darkZoneSeconds = inDarkZone ? darkZoneSeconds + dt : 0f;
+        smallRoomSeconds = currentRoom.sizeTier == RoomSizeTier.Pequena ? smallRoomSeconds + dt : 0f;
+        largeRoomSeconds = currentRoom.sizeTier == RoomSizeTier.Grande ? largeRoomSeconds + dt : 0f;
+
+        objectEntityGainWindow = Mathf.Max(0f, objectEntityGainWindow - 1.5f * dt);
+
+        if (currentAnxiety >= 75f)
+            highAnxietyAbove75Seconds += dt;
+        else
+            highAnxietyAbove75Seconds = 0f;
+
+        if (SimplePlayerController.Instance != null && SimplePlayerController.Instance.IsSprintFatigued)
+        {
+            reachedSprintFatigueRecently = true;
+            lastSprintFatigueTime = now;
+        }
+        else if (now - lastSprintFatigueTime > 20f)
+        {
+            reachedSprintFatigueRecently = false;
+        }
+
+        // Cooldown global entre desbloqueos efectivos para evitar cascadas de múltiples fobias seguidas
+        if (now < nextEffectivePhobiaUnlockTime) return;
+
+        float gain10s = GetAnxietyGainOverWindow(10f);
+        float gain20s = GetAnxietyGainOverWindow(20f);
+        bool noEntityIntervention20s = (now - lastEntityAnxietyTime) > 20f;
+
+        // 1. NYCTOPHOBIA: +35% en 10s en zona oscura (permaneciendo al menos 3s en oscuridad)
+        if (gain10s >= 35f && inDarkZone && darkZoneSeconds >= 3f && GetPhobiaEffectiveness(PhobiaType.Nyctophobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Nyctophobia, "Aumento brusco de ansiedad en la oscuridad");
+            return;
+        }
+
+        // 2. CLAUSTROPHOBIA: +50% en 20s sin intervención de entidades en cuarto PEQUEÑO (>= 5s dentro)
+        if (gain20s >= 50f && noEntityIntervention20s && currentRoom.sizeTier == RoomSizeTier.Pequena && smallRoomSeconds >= 5f && GetPhobiaEffectiveness(PhobiaType.Claustrophobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Claustrophobia, "Agobio en habitación pequeña");
+            return;
+        }
+
+        // 3. BATOPHOBIA: +50% en 20s sin intervención de entidades en cuarto GRANDE (>= 5s dentro)
+        if (gain20s >= 50f && noEntityIntervention20s && currentRoom.sizeTier == RoomSizeTier.Grande && largeRoomSeconds >= 5f && GetPhobiaEffectiveness(PhobiaType.Batophobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Batophobia, "Inmensidad abrumadora en habitación grande");
+            return;
+        }
+
+        // 4. ATAXOPHOBIA: +30% por entidades tipo OBJETO y mantenerse > 75% durante 5s
+        if (objectEntityGainWindow >= 30f && highAnxietyAbove75Seconds >= 5f && GetPhobiaEffectiveness(PhobiaType.Ataxophobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Ataxophobia, "Sobrecarga por entidades tipo objeto");
+            return;
+        }
+
+        // 5. AGORAPHOBIA: +50% en sala VACÍA, mantenerse > 75% durante 10s y haber alcanzado fatiga corriendo
+        if (gain20s >= 50f && currentRoom.archetype == RoomArchetype.Empty && highAnxietyAbove75Seconds >= 10f && reachedSprintFatigueRecently && GetPhobiaEffectiveness(PhobiaType.Agoraphobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Agoraphobia, "Pánico agorafóbico tras fatiga al correr");
+            return;
+        }
+
+        // 6. PHASMOPHOBIA: +50% en 10s en presencia de 2 o más fantasmas
+        if (gain10s >= 50f && CountNearbyGhosts(14f) >= 2 && GetPhobiaEffectiveness(PhobiaType.Phasmophobia) < 1f)
+        {
+            InflictEffectiveTrauma(PhobiaType.Phasmophobia, "Terror rodeado de entidades fantasma");
+            return;
+        }
+    }
+
     public bool IsUnderPhobiaEffect(PhobiaType phobia)
     {
         if (currentRoom == null || currentRoom.archetype == RoomArchetype.SafeRoom) return false;
         switch (phobia)
         {
-            case PhobiaType.Claustrophobia:
-                return currentRoom.areaSize < 40f;
+            case PhobiaType.Vertigo:
+                return IsExposedToHeightDrop();
             case PhobiaType.Nyctophobia:
-                return currentRoom.illuminationLevel < 0.4f;
+                return currentRoom.illuminationLevel < 0.35f;
+            case PhobiaType.Claustrophobia:
+                return currentRoom.sizeTier == RoomSizeTier.Pequena;
+            case PhobiaType.Batophobia:
+                return currentRoom.sizeTier == RoomSizeTier.Grande;
+            case PhobiaType.Ataxophobia:
+                return currentRoom.archetype == RoomArchetype.Cluttered || currentRoom.roomCategory == RoomCategory.Galeria || currentRoom.roomCategory == RoomCategory.Almacen;
             case PhobiaType.Agoraphobia:
-                return currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3;
+                return currentRoom.archetype == RoomArchetype.Empty;
+            case PhobiaType.Phasmophobia:
+                return CountNearbyGhosts(12f) >= 1;
             default:
                 return false;
         }
@@ -366,6 +582,7 @@ public class AnxietyManager : MonoBehaviour
 
         // Se ejecuta cada frame, es ligero
         CalculateEnvironmentalAnxiety();
+        EvaluatePhobiaUnlocks();
         UpdateTraumaHealing();
         CheckConsequences();
 
@@ -611,19 +828,35 @@ public class AnxietyManager : MonoBehaviour
         // Por defecto, si el ambiente es normal, el jugador se recupera según su tasa base
         float anxietyChange = -baseRecoveryRate; 
 
-        // Evaluamos fobias basadas en el cuarto ponderadas por su efectividad (Presuntivo = 50%, Efectivo = 100%)
-        // Tasas calibradas para superar baseRecoveryRate (8/s) en Efectivo y presionar en Presuntivo
-        float claFactor = GetPhobiaEffectiveness(PhobiaType.Claustrophobia);
-        if (claFactor > 0f && currentRoom.areaSize < 40f)
-            anxietyChange += 14f * claFactor;
+        // Evaluamos las 7 fobias ponderadas por su efectividad (Presuntivo = 50%, Efectivo = 100%)
+        float verFactor = GetPhobiaEffectiveness(PhobiaType.Vertigo);
+        if (verFactor > 0f && IsExposedToHeightDrop())
+            anxietyChange += 15f * verFactor;
 
+        bool hasNightVision = PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsNightVisionActive;
         float nycFactor = GetPhobiaEffectiveness(PhobiaType.Nyctophobia);
-        if (nycFactor > 0f && currentRoom.illuminationLevel < 0.4f)
+        if (nycFactor > 0f && !hasNightVision && currentRoom.illuminationLevel < 0.35f)
             anxietyChange += 16f * nycFactor;
 
+        float claFactor = GetPhobiaEffectiveness(PhobiaType.Claustrophobia);
+        if (claFactor > 0f && currentRoom.sizeTier == RoomSizeTier.Pequena)
+            anxietyChange += 14f * claFactor;
+
+        float batFactor = GetPhobiaEffectiveness(PhobiaType.Batophobia);
+        if (batFactor > 0f && currentRoom.sizeTier == RoomSizeTier.Grande)
+            anxietyChange += 14f * batFactor;
+
+        float ataFactor = GetPhobiaEffectiveness(PhobiaType.Ataxophobia);
+        if (ataFactor > 0f && (currentRoom.archetype == RoomArchetype.Cluttered || currentRoom.roomCategory == RoomCategory.Galeria || currentRoom.roomCategory == RoomCategory.Almacen))
+            anxietyChange += 13f * ataFactor;
+
         float agoFactor = GetPhobiaEffectiveness(PhobiaType.Agoraphobia);
-        if (agoFactor > 0f && (currentRoom.areaSize > 150f || currentRoom.entranceCount >= 3))
-            anxietyChange += 12f * agoFactor;
+        if (agoFactor > 0f && currentRoom.archetype == RoomArchetype.Empty)
+            anxietyChange += 14f * agoFactor;
+
+        float phaFactor = GetPhobiaEffectiveness(PhobiaType.Phasmophobia);
+        if (phaFactor > 0f && CountNearbyGhosts(12f) >= 1)
+            anxietyChange += 16f * phaFactor;
 
         // Hadas Madrinas cercanas aumentan la recuperación de ansiedad; con 25+ en 5m el jugador es invulnerable
         HadaMadrina.UpdateGlobalPlayerFairyBuff();
@@ -680,12 +913,8 @@ public class AnxietyManager : MonoBehaviour
             gazedEntity = observed;
             if (gazeDuration >= gazeGraceSeconds)
             {
-                AddAnxiety(maxAnxiety * 0.08f * 0.2f);
+                AddAnxiety(maxAnxiety * 0.08f * 0.2f, AnxietySource.Entity);
                 LastFearReason = "Mirada prolongada a una entidad hostil";
-                if (!HasTrauma(PhobiaType.Nyctophobia))
-                {
-                    InflictEffectiveTrauma(PhobiaType.Nyctophobia, "Mirada prolongada al horror de la entidad");
-                }
             }
         }
         else { gazedEntity = null; gazeDuration = 0f; }
@@ -699,11 +928,7 @@ public class AnxietyManager : MonoBehaviour
                     // Los ciempiés (gigante y pequeños) son entidades neutrales/ambientales.
                     if (EntityManager.Instance.IsHostileEntity(entity))
                     {
-                        AddAnxiety(maxAnxiety * 0.02f * 0.2f);
-                        if (!HasTrauma(PhobiaType.Claustrophobia))
-                        {
-                            InflictEffectiveTrauma(PhobiaType.Claustrophobia, "Acecho cercano de criatura hostil");
-                        }
+                        AddAnxiety(maxAnxiety * 0.02f * 0.2f, AnxietySource.Entity);
                         break;
                     }
                 }
@@ -738,12 +963,6 @@ public class AnxietyManager : MonoBehaviour
     void TriggerPanicEvent()
     {
         Debug.Log("¡ANSIEDAD CRÍTICA! Iniciando evento de pánico por fobias...");
-        
-        // Al sufrir un evento de pánico crítico, el colapso mental genera un Trauma Efectivo
-        if (!HasTrauma(PhobiaType.Agoraphobia))
-        {
-            InflictEffectiveTrauma(PhobiaType.Agoraphobia, "Crisis de pánico agorafóbico");
-        }
 
         // Geometría no euclidiana / Alucinación
         // Cambiamos aleatoriamente un cuarto que el jugador ya visitó (no en el que está)
@@ -763,6 +982,29 @@ public class AnxietyManager : MonoBehaviour
 
     void SpawnChasingEntity()
     {
+        // En eventos de alta tensión (ansiedad extrema), invocar un Demonio si el jugador está fuera del radio seguro (30m)
+        bool inSafeRadius = ProceduralLevelGenerator.Instance != null
+            && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(transform.position, 30f);
+
+        if (!inSafeRadius && ProceduralLevelGenerator.Instance != null && DemonioEntidad.ActiveDemonios.Count < 2)
+        {
+            GameObject demonioPrefab = ProceduralLevelGenerator.Instance.ResolveDemonioPrefab();
+            Vector3 upRef = SimplePlayerController.Instance != null ? SimplePlayerController.Instance.CurrentUpDirection : Vector3.up;
+            Vector3 probe = transform.position - transform.forward * 9f + upRef * 1.2f;
+            Vector3 demonPos = probe;
+            Vector3 demonNormal = upRef;
+            if (Physics.Raycast(probe, -upRef, out RaycastHit hit, 12f, 1 << 6, QueryTriggerInteraction.Ignore))
+            {
+                demonPos = hit.point + hit.normal * 0.1f;
+                demonNormal = hit.normal;
+            }
+            DemonioEntidad.Create(demonPos, demonioPrefab, demonNormal, null);
+            if (AnxietyUI.Instance != null)
+                AnxietyUI.Instance.MostrarNotificacionTrauma("¡ALTA TENSIÓN! Un Demonio ha emergido por tu terror extremo.", new Color(1f, 0.15f, 0.2f));
+            Debug.Log("¡Un Demonio ha aparecido por alta tensión / ansiedad extrema!");
+            return;
+        }
+
         if (entityPrefabToSpawn != null)
         {
             // Spawnear entidad en un punto "ciego" (detrás del jugador)

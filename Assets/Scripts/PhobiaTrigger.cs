@@ -2,9 +2,13 @@ using UnityEngine;
 
 public enum PhobiaType
 {
-    Claustrophobia,  // Miedo a espacios cerrados/pequeños
-    Agoraphobia,     // Miedo a espacios abiertos/grandes o con muchas salidas
-    Nyctophobia      // Miedo a la oscuridad
+    Claustrophobia,  // Miedo a los cuartos PEQUEÑOS
+    Agoraphobia,     // Miedo a las salas VACÍAS
+    Nyctophobia,     // Miedo a los entornos oscuros
+    Vertigo,         // Miedo a las alturas / precipicios
+    Batophobia,      // Miedo a los cuartos GRANDES
+    Ataxophobia,     // Miedo a los OBJETOS
+    Phasmophobia     // Miedo a las entidades tipo FANTASMA
 }
 
 public class PhobiaTrigger : MonoBehaviour

@@ -95,6 +95,13 @@ public class CuadroDeLuz : MonoBehaviour
         cuadro.normalIntensity = startAsJuvenile ? intensity * 0.42f : intensity;
         cuadro.normalRange = startAsJuvenile ? range * 0.5f : range;
         cuadro.isPermanentStatic = startAsJuvenile ? false : permanentStatic;
+        // Intervalo medio de descanso (encendido) y de apagado/sigilo aleatorio por cada Cuadro de Luz
+        float meanRestInterval = Random.Range(4.5f, 22f);
+        cuadro.minOnDuration = meanRestInterval * Random.Range(0.55f, 0.80f);
+        cuadro.maxOnDuration = meanRestInterval * Random.Range(1.20f, 1.55f);
+        float meanOffInterval = Random.Range(2.0f, 7.5f);
+        cuadro.minOffDuration = meanOffInterval * 0.65f;
+        cuadro.maxOffDuration = meanOffInterval * 1.35f;
         cuadro.isJuvenile = startAsJuvenile;
         cuadro.growthProgress = startAsJuvenile ? 0.38f : 1f;
         cuadro.inwardNormal = normal;
@@ -127,7 +134,7 @@ public class CuadroDeLuz : MonoBehaviour
 
         GameObject lightObj = new GameObject("CuadroLight");
         lightObj.transform.SetParent(transform, false);
-        lightObj.transform.position = transform.position + inwardNormal * 0.42f;
+        lightObj.transform.position = transform.position + inwardNormal * 0.58f;
         fixtureLight = lightObj.AddComponent<Light>();
         fixtureLight.type = LightType.Point;
         fixtureLight.shadows = LightShadows.None;
@@ -557,6 +564,8 @@ public class LightBoltProjectile : MonoBehaviour
     private float speed;
     private float damage;
     private float destroyAt;
+    private float areaRadius = 2.2f;
+    private Color boltColor = new Color(1f, 0.96f, 0.72f);
     private Material mat;
 
     public static void Spawn(Vector3 origin, Vector3 dir, float speed, float damage, Color color)
@@ -565,12 +574,13 @@ public class LightBoltProjectile : MonoBehaviour
         orb.name = "CuadroLightBolt";
         Destroy(orb.GetComponent<Collider>());
         orb.transform.position = origin;
-        orb.transform.localScale = Vector3.one * 0.22f;
+        orb.transform.localScale = Vector3.one * 0.24f;
 
         LightBoltProjectile p = orb.AddComponent<LightBoltProjectile>();
         p.direction = dir.normalized;
         p.speed = speed;
         p.damage = damage;
+        p.boltColor = color;
         p.destroyAt = Time.time + 2.2f;
 
         Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
@@ -590,24 +600,92 @@ public class LightBoltProjectile : MonoBehaviour
         if (Time.time >= destroyAt) { Destroy(gameObject); return; }
         float step = speed * Time.deltaTime;
 
-        // Impacto contra Ciempiés (capa 8) o pared (capa 6)
+        // Impacto contra Ciempiés (capa 8) o pared (capa 6) -> detonación luminosa en área (2.2m)
         if (Physics.SphereCast(transform.position, 0.22f, direction, out RaycastHit hit, step + 0.1f, (1 << 6) | (1 << 8), QueryTriggerInteraction.Collide))
         {
             CienpiesEnjambre cienpies = hit.collider.GetComponentInParent<CienpiesEnjambre>();
             if (cienpies != null)
             {
-                EnemyHealth hp = cienpies.GetComponent<EnemyHealth>();
-                if (hp != null) hp.TakeDamage(damage, hit.point);
+                DetonateArea(hit.point);
                 Destroy(gameObject);
                 return;
             }
             if (hit.collider.gameObject.layer == 6 && !hit.collider.isTrigger)
             {
+                DetonateArea(hit.point);
                 Destroy(gameObject);
                 return;
             }
         }
 
         transform.position += direction * step;
+    }
+
+    void DetonateArea(Vector3 center)
+    {
+        float rSq = areaRadius * areaRadius;
+        for (int i = CienpiesEnjambre.ActiveCienpies.Count - 1; i >= 0; i--)
+        {
+            CienpiesEnjambre c = CienpiesEnjambre.ActiveCienpies[i];
+            if (c == null) continue;
+            if ((c.transform.position - center).sqrMagnitude <= rSq)
+            {
+                EnemyHealth hp = c.GetComponent<EnemyHealth>();
+                if (hp != null) hp.TakeDamage(damage, center);
+            }
+        }
+
+        GameObject burst = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        burst.name = "CuadroLightAreaBurst";
+        Destroy(burst.GetComponent<Collider>());
+        burst.transform.position = center;
+        burst.transform.localScale = Vector3.one * 0.4f;
+        Renderer r = burst.GetComponent<Renderer>();
+        if (r != null)
+        {
+            Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            Material m = new Material(s);
+            FantasmitaProtector.ConfigureMaterialTransparent(m);
+            Color c = new Color(boltColor.r, boltColor.g, boltColor.b, 0.55f);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.color = c;
+            r.sharedMaterial = m;
+        }
+        LightBoltBurstFade fade = burst.AddComponent<LightBoltBurstFade>();
+        fade.baseColor = boltColor;
+        fade.maxDiameter = areaRadius * 1.45f;
+    }
+}
+
+public class LightBoltBurstFade : MonoBehaviour
+{
+    public Color baseColor = Color.white;
+    public float maxDiameter = 3.2f;
+    private float age = 0f;
+    private const float lifetime = 0.28f;
+    private Material mat;
+
+    void Start()
+    {
+        Renderer r = GetComponent<Renderer>();
+        if (r != null) mat = r.sharedMaterial;
+    }
+
+    void Update()
+    {
+        age += Time.deltaTime;
+        float t = Mathf.Clamp01(age / lifetime);
+        transform.localScale = Vector3.one * Mathf.Lerp(0.35f, maxDiameter, t);
+        if (mat != null)
+        {
+            Color c = new Color(baseColor.r, baseColor.g, baseColor.b, Mathf.Lerp(0.55f, 0f, t));
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
+            if (mat.HasProperty("_Color")) mat.color = c;
+        }
+        if (age >= lifetime)
+        {
+            if (mat != null) Destroy(mat);
+            Destroy(gameObject);
+        }
     }
 }

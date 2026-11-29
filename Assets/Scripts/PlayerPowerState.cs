@@ -6,7 +6,8 @@ public enum PillType
 {
     Meditacion,   // Reduce ansiedad 75% y protege subida de ansiedad en 95% durante su duración
     Poder,        // Reduce ansiedad 50% y habilita los disparos / modo empoderado
-    Relajacion    // Reduce ansiedad 50% y elimina todas las fobias presuntivas
+    Relajacion,   // Reduce ansiedad 50% y elimina todas las fobias presuntivas
+    Luz           // Reduce ansiedad 50% y otorga visión nocturna temporal
 }
 
 public enum PillPowerMode
@@ -37,14 +38,19 @@ public class PlayerPowerState : MonoBehaviour
 
     [Header("Interacción")]
     public float defaultDuration = 15f;
+    public float duracionVisionNocturna = 25f;
     public float interactionDistance = 3f;
 
     public int DefeatedEntities { get; private set; }
     public float RemainingTime => Mathf.Max(0f, powerEndsAt - Time.time);
     public float MeditationRemainingTime => Mathf.Max(0f, meditationEndsAt - Time.time);
+    public float NightVisionRemainingTime => Mathf.Max(0f, nightVisionEndsAt - Time.time);
     public bool IsEmpowered => isActiveAndEnabled && RemainingTime > 0f && anxiety != null && !anxiety.isDead;
     public bool CanShoot => IsEmpowered;
     public bool IsMeditationProtected => isActiveAndEnabled && MeditationRemainingTime > 0f && anxiety != null && !anxiety.isDead;
+    public bool IsNightVisionActive => isActiveAndEnabled && NightVisionRemainingTime > 0f && anxiety != null && !anxiety.isDead;
+    public bool IsAnyPillActive => isActiveAndEnabled && anxiety != null && !anxiety.isDead
+        && (IsEmpowered || IsMeditationProtected || IsNightVisionActive || Time.time < relaxationEffectEndsAt);
     public string LastMessage { get; private set; }
 
     public float CurrentDamage
@@ -105,11 +111,23 @@ public class PlayerPowerState : MonoBehaviour
 
     private float powerEndsAt;
     private float meditationEndsAt;
+    private float nightVisionEndsAt;
+    private float relaxationEffectEndsAt;
+    private float nightVisionBlend;
+    private bool nightVisionAmbientSaved;
+    private Color savedAmbientLight;
+    private float savedAmbientIntensity;
+    private Light nightVisionLight;
     private AnxietyManager anxiety;
 
     void Awake() { anxiety = GetComponent<AnxietyManager>(); }
     void OnEnable() { Instance = this; }
-    void OnDisable() { if (Instance == this) Instance = null; }
+    void OnDisable()
+    {
+        RestoreNightVisionVisuals();
+        if (Instance == this) Instance = null;
+    }
+    void OnDestroy() { RestoreNightVisionVisuals(); }
 
     public void CyclePowerMode()
     {
@@ -149,9 +167,19 @@ public class PlayerPowerState : MonoBehaviour
             case PillType.Relajacion:
                 anxiety.Calm(anxiety.maxAnxiety * 0.50f);
                 anxiety.ClearPresumptiveTraumas();
+                relaxationEffectEndsAt = Time.time + 12f;
                 LastMessage = "Pastilla de Relajación: -50% ansiedad y fobias presuntivas eliminadas.";
                 if (AnxietyUI.Instance != null)
                     AnxietyUI.Instance.MostrarNotificacionTrauma("PASTILLA DE RELAJACIÓN: -50% Ansiedad · Fobias presuntivas curadas", new Color(0.95f, 0.85f, 0.35f));
+                break;
+
+            case PillType.Luz:
+                anxiety.Calm(anxiety.maxAnxiety * 0.50f);
+                float nvDuration = customDuration > 0f ? customDuration : duracionVisionNocturna;
+                nightVisionEndsAt = Time.time + Mathf.Max(8f, nvDuration);
+                LastMessage = $"Pastilla de Luz: -50% ansiedad y visión nocturna ({nvDuration:0}s).";
+                if (AnxietyUI.Instance != null)
+                    AnxietyUI.Instance.MostrarNotificacionTrauma($"PASTILLA DE LUZ: -50% Ansiedad · Visión Nocturna ({nvDuration:0}s)", new Color(0.65f, 1f, 0.78f));
                 break;
 
             case PillType.Poder:
@@ -173,6 +201,8 @@ public class PlayerPowerState : MonoBehaviour
 
     void Update()
     {
+        UpdateNightVisionVisuals();
+
         if (Time.timeScale <= 0f || OptionsMenuUI.IsOpen || GameIntroductionUI.IsOpen
             || OptionsMenuUI.EscapeConsumedThisFrame || anxiety == null || anxiety.isDead) return;
 
@@ -217,6 +247,15 @@ public class PlayerPowerState : MonoBehaviour
             {
                 if (Vector3.Distance(transform.position, pill.transform.position) <= interactionDistance + 0.5f)
                     pill.TryConsume(this);
+                break;
+            }
+
+            // 1b. Acariciar (PET) a un Gatito Tétrico si no está hostil
+            GatitoTetrico cat = hit.collider.GetComponentInParent<GatitoTetrico>();
+            if (cat != null && !cat.IsHostile)
+            {
+                if (Vector3.Distance(transform.position, cat.transform.position) <= interactionDistance + 0.6f)
+                    cat.TryPet(transform);
                 break;
             }
 
@@ -289,5 +328,70 @@ public class PlayerPowerState : MonoBehaviour
             nextContactDamageTime = Time.time + 0.35f;
             TryDefeat(enemy);
         }
+    }
+
+    private void UpdateNightVisionVisuals()
+    {
+        bool active = IsNightVisionActive;
+        float target = active ? 1f : 0f;
+
+        if (active && NightVisionRemainingTime < 3f)
+        {
+            // Parpadeo sutil en los últimos 3 segundos como aviso
+            float flicker = 0.72f + 0.28f * Mathf.Sin(Time.time * 18f);
+            target *= flicker;
+        }
+
+        float speed = active ? 5.5f : 3.5f;
+        nightVisionBlend = Mathf.MoveTowards(nightVisionBlend, target, Time.deltaTime * speed);
+
+        if (nightVisionBlend > 0.001f)
+        {
+            if (!nightVisionAmbientSaved)
+            {
+                savedAmbientLight = RenderSettings.ambientLight;
+                savedAmbientIntensity = RenderSettings.ambientIntensity;
+                nightVisionAmbientSaved = true;
+            }
+
+            Color nvAmbient = new Color(0.32f, 0.56f, 0.38f);
+            RenderSettings.ambientLight = Color.Lerp(savedAmbientLight, nvAmbient, nightVisionBlend);
+            RenderSettings.ambientIntensity = Mathf.Lerp(savedAmbientIntensity, Mathf.Max(savedAmbientIntensity, 1.35f), nightVisionBlend);
+
+            if (nightVisionLight == null)
+            {
+                Camera cam = Camera.main;
+                GameObject lightObj = new GameObject("NightVisionLight");
+                lightObj.transform.SetParent(cam != null ? cam.transform : transform, false);
+                lightObj.transform.localPosition = Vector3.zero;
+                nightVisionLight = lightObj.AddComponent<Light>();
+                nightVisionLight.type = LightType.Point;
+                nightVisionLight.color = new Color(0.62f, 1f, 0.74f);
+                nightVisionLight.range = 30f;
+                nightVisionLight.shadows = LightShadows.None;
+            }
+            nightVisionLight.enabled = true;
+            nightVisionLight.intensity = 4.6f * nightVisionBlend;
+        }
+        else if (nightVisionAmbientSaved || (nightVisionLight != null && nightVisionLight.enabled))
+        {
+            RestoreNightVisionVisuals();
+        }
+    }
+
+    private void RestoreNightVisionVisuals()
+    {
+        if (nightVisionAmbientSaved)
+        {
+            RenderSettings.ambientLight = savedAmbientLight;
+            RenderSettings.ambientIntensity = savedAmbientIntensity;
+            nightVisionAmbientSaved = false;
+        }
+        if (nightVisionLight != null)
+        {
+            nightVisionLight.intensity = 0f;
+            nightVisionLight.enabled = false;
+        }
+        nightVisionBlend = 0f;
     }
 }

@@ -25,12 +25,14 @@ public class CienpiesEnjambre : MonoBehaviour
 
     [Header("Enjambre y Evasión")]
     public float colleagueCohesionRadius = 18f;
-    public float colleagueSeparationRadius = 0.55f;
+    public float colleagueSeparationRadius = 1.15f;
     public float hadaAvoidRadius = 8f;
     public float fotonAvoidRadius = 9f;
-    public float cuadroDetectRadius = 11f;
-    public float cuadroAttackRange = 1.8f;
-    public float cuadroAttackDps = 6f;
+    public float cuadroDetectRadius = 14f;
+    public float cuadroHuntDetectRadius = 24f;
+    public float cuadroAttackRange = 2.6f;
+    public float cuadroAttackDamage = 1f;
+    public float cuadroAttackCooldown = 0.65f;
 
     [Header("Reproducción, Crecimiento y Migración")]
     public bool isJuvenile = false;
@@ -53,6 +55,8 @@ public class CienpiesEnjambre : MonoBehaviour
     private Vector3 cachedSteering = Vector3.zero;
     private bool isHuntingCuadro = false;
     private CuadroDeLuz huntedCuadro = null;
+    private float nextCuadroAttackTime = 0f;
+    private GameObject darkAuraVisual;
 
     private readonly List<Transform> bodySegments = new List<Transform>();
     private readonly List<Vector3> positionHistory = new List<Vector3>();
@@ -91,28 +95,60 @@ public class CienpiesEnjambre : MonoBehaviour
     {
         int count = Random.Range(minCount, maxCount + 1);
         Vector3[] candidateNormals = { Vector3.up, Vector3.down, Vector3.left, Vector3.right, Vector3.forward, Vector3.back };
+        List<Vector3> placedPositions = new List<Vector3>(count);
+        const float minSpacingSq = 1.35f * 1.35f;
+        int propObstacleMask = ~(RoomLayerMask | (1 << 8));
+        Bounds innerBounds = new Bounds(roomBounds.center, new Vector3(
+            Mathf.Max(1f, roomBounds.size.x - 0.5f),
+            Mathf.Max(1f, roomBounds.size.y - 0.5f),
+            Mathf.Max(1f, roomBounds.size.z - 0.5f)));
 
         for (int i = 0; i < count; i++)
         {
-            Vector3 chosenNormal = candidateNormals[Random.Range(0, candidateNormals.Length)];
-            Vector3 probeOrigin = new Vector3(
-                Random.Range(roomBounds.min.x + 0.8f, Mathf.Max(roomBounds.min.x + 0.8f, roomBounds.max.x - 0.8f)),
-                Random.Range(roomBounds.min.y + 0.6f, Mathf.Max(roomBounds.min.y + 0.6f, roomBounds.max.y - 0.6f)),
-                Random.Range(roomBounds.min.z + 0.8f, Mathf.Max(roomBounds.min.z + 0.8f, roomBounds.max.z - 0.8f)));
-
-            Vector3 spawnPos = roomCenter;
+            bool found = false;
+            Vector3 spawnPos = Vector3.zero;
             Vector3 surfNorm = Vector3.up;
-            if (Physics.Raycast(probeOrigin, -chosenNormal, out RaycastHit hit, 12f, RoomLayerMask, QueryTriggerInteraction.Ignore))
+
+            for (int attempt = 0; attempt < 20; attempt++)
             {
+                Vector3 chosenNormal = candidateNormals[Random.Range(0, candidateNormals.Length)];
+                Vector3 probeOrigin = new Vector3(
+                    Random.Range(roomBounds.min.x + 0.9f, Mathf.Max(roomBounds.min.x + 0.9f, roomBounds.max.x - 0.9f)),
+                    Random.Range(roomBounds.min.y + 0.7f, Mathf.Max(roomBounds.min.y + 0.7f, roomBounds.max.y - 0.7f)),
+                    Random.Range(roomBounds.min.z + 0.9f, Mathf.Max(roomBounds.min.z + 0.9f, roomBounds.max.z - 0.9f)));
+
+                float maxDist = Mathf.Max(roomBounds.size.x, Mathf.Max(roomBounds.size.y, roomBounds.size.z)) + 2f;
+                if (!Physics.Raycast(probeOrigin, -chosenNormal, out RaycastHit hit, maxDist, RoomLayerMask, QueryTriggerInteraction.Ignore))
+                    continue;
+                if (!innerBounds.Contains(hit.point + hit.normal * 0.25f))
+                    continue;
+
+                Vector3 candidatePos = hit.point + hit.normal * 0.14f;
+
+                // Evitar encimarse con otros ciempiés recién colocados
+                bool tooClose = false;
+                for (int p = 0; p < placedPositions.Count; p++)
+                {
+                    if ((placedPositions[p] - candidatePos).sqrMagnitude < minSpacingSq)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (tooClose) continue;
+
+                // Evitar spawnear dentro de muebles/props (TVs, mesas, etc.)
+                if (Physics.CheckSphere(candidatePos + hit.normal * 0.25f, 0.35f, propObstacleMask, QueryTriggerInteraction.Ignore))
+                    continue;
+
+                spawnPos = candidatePos;
                 surfNorm = hit.normal;
-                spawnPos = hit.point + surfNorm * 0.14f;
-            }
-            else if (Physics.Raycast(roomCenter, Vector3.down, out RaycastHit floorHit, 10f, RoomLayerMask, QueryTriggerInteraction.Ignore))
-            {
-                surfNorm = floorHit.normal;
-                spawnPos = floorHit.point + surfNorm * 0.14f;
+                found = true;
+                break;
             }
 
+            if (!found) continue;
+            placedPositions.Add(spawnPos);
             Create(spawnPos, surfNorm, parent);
         }
     }
@@ -153,7 +189,7 @@ public class CienpiesEnjambre : MonoBehaviour
         if (PlayerNearbySwarmCount > 10 && AnxietyManager.Instance != null)
         {
             float anxietyPerSec = 9f + (PlayerNearbySwarmCount - 10) * 1.15f;
-            AnxietyManager.Instance.AddAnxiety(anxietyPerSec * Time.deltaTime);
+            AnxietyManager.Instance.AddAnxiety(anxietyPerSec * Time.deltaTime, AnxietySource.Entity);
         }
     }
 
@@ -187,6 +223,21 @@ public class CienpiesEnjambre : MonoBehaviour
             seg.GetComponent<Renderer>().sharedMaterial = bodyMat;
             bodySegments.Add(seg.transform);
         }
+
+        // Halo/aura oscura sutil (visible cuando entra en modo caza contra un Cuadro de Luz)
+        darkAuraVisual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        darkAuraVisual.name = "DarkHuntAura";
+        Destroy(darkAuraVisual.GetComponent<Collider>());
+        darkAuraVisual.transform.SetParent(transform, false);
+        darkAuraVisual.transform.localScale = Vector3.one * 0.62f;
+        Shader auraShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+        Material auraMat = new Material(auraShader);
+        FantasmitaProtector.ConfigureMaterialTransparent(auraMat);
+        Color auraCol = new Color(0.08f, 0.02f, 0.12f, 0.36f);
+        if (auraMat.HasProperty("_BaseColor")) auraMat.SetColor("_BaseColor", auraCol);
+        if (auraMat.HasProperty("_Color")) auraMat.color = auraCol;
+        darkAuraVisual.GetComponent<Renderer>().sharedMaterial = auraMat;
+        darkAuraVisual.SetActive(false);
 
         // Dirección tangente inicial aleatoria sobre la superficie
         Vector3 rand = Random.onUnitSphere;
@@ -244,17 +295,26 @@ public class CienpiesEnjambre : MonoBehaviour
             TryBreedWithColleagues();
         }
 
-        // Si estamos cazando un Cuadro de Luz (roles invertidos: > 10 ciempiés en la sala) y estamos en rango, dañarlo
+        // Si estamos cazando un Cuadro de Luz (roles invertidos: > 10 ciempiés en la sala) y estamos en rango, atacar por 1 HP con aura oscura
+        if (darkAuraVisual != null)
+        {
+            bool showAura = isHuntingCuadro && huntedCuadro != null;
+            if (darkAuraVisual.activeSelf != showAura) darkAuraVisual.SetActive(showAura);
+        }
+
         if (isHuntingCuadro && huntedCuadro != null)
         {
             float distSq = (huntedCuadro.transform.position - transform.position).sqrMagnitude;
-            if (distSq <= cuadroAttackRange * cuadroAttackRange)
+            if (distSq <= cuadroAttackRange * cuadroAttackRange && Time.time >= nextCuadroAttackTime)
             {
+                nextCuadroAttackTime = Time.time + cuadroAttackCooldown;
                 EnemyHealth cuadroHp = huntedCuadro.GetComponent<EnemyHealth>();
                 if (cuadroHp != null)
                 {
-                    cuadroHp.TakeDamage(cuadroAttackDps * dt);
+                    cuadroHp.TakeDamage(cuadroAttackDamage);
                 }
+                huntedCuadro.ReceiveProjectileImpact(); // Pone el cuadro en rojo de peligro al ser mordido
+                SpawnDarkAuraBite(transform.position, huntedCuadro.transform.position);
             }
         }
 
@@ -288,8 +348,9 @@ public class CienpiesEnjambre : MonoBehaviour
         isHuntingCuadro = false;
         huntedCuadro = null;
 
-        // 1. Siempre buscar juntarse con sus colegas (cohesión + ligera separación)
+        // 1. Flocking completo con sus colegas (Cohesión + Separación + Alineación)
         Vector3 cohesionSum = Vector3.zero;
+        Vector3 alignmentSum = Vector3.zero;
         int cohesionCount = 0;
         float cohSq = colleagueCohesionRadius * colleagueCohesionRadius;
         float sepSq = colleagueSeparationRadius * colleagueSeparationRadius;
@@ -309,6 +370,7 @@ public class CienpiesEnjambre : MonoBehaviour
             else
             {
                 cohesionSum += other.transform.position;
+                alignmentSum += other.moveDir;
                 cohesionCount++;
             }
         }
@@ -317,6 +379,9 @@ public class CienpiesEnjambre : MonoBehaviour
             Vector3 toCenter = (cohesionSum / cohesionCount) - pos;
             if (toCenter.sqrMagnitude > 0.25f)
                 steer += toCenter.normalized * 1.85f;
+            Vector3 avgDir = alignmentSum / cohesionCount;
+            if (avgDir.sqrMagnitude > 0.01f)
+                steer += avgDir.normalized * 1.15f; // Alineación de enjambre
         }
 
         // 2. Alejarse de las Hadas Madrinas
@@ -351,6 +416,7 @@ public class CienpiesEnjambre : MonoBehaviour
         //    - Normal (<= 10 ciempiés en la sala del cuadro): huir del Cuadro de Luz.
         //    - Roles invertidos (> 10 ciempiés en la sala del cuadro): CAZAR al Cuadro de Luz.
         float cuadroSq = cuadroDetectRadius * cuadroDetectRadius;
+        float huntSq = cuadroHuntDetectRadius * cuadroHuntDetectRadius;
         float bestHuntDist = float.MaxValue;
         for (int i = 0; i < CuadroDeLuz.ActiveCuadros.Count; i++)
         {
@@ -358,7 +424,8 @@ public class CienpiesEnjambre : MonoBehaviour
             if (cuadro == null) continue;
             Vector3 toCuadro = cuadro.transform.position - pos;
             float dSq = toCuadro.sqrMagnitude;
-            if (dSq > cuadroSq || dSq < 0.001f) continue;
+            float limitSq = cuadro.IsBeingHuntedByCienpies ? huntSq : cuadroSq;
+            if (dSq > limitSq || dSq < 0.001f) continue;
 
             if (cuadro.IsBeingHuntedByCienpies)
             {
@@ -380,7 +447,20 @@ public class CienpiesEnjambre : MonoBehaviour
         {
             Vector3 toPrey = huntedCuadro.transform.position - pos;
             if (toPrey.sqrMagnitude > 0.01f)
-                steer += toPrey.normalized * 4.8f;
+            {
+                Vector3 toPreyNorm = toPrey.normalized;
+                // Si el cuadro está en la cara opuesta (ej. en el techo mientras el ciempiés está en el suelo),
+                // dirigirlo a la pared/columna más cercana para que trepe hasta el techo en vez de quedarse girando abajo.
+                if (Vector3.Dot(toPreyNorm, surfaceNormal) > 0.52f)
+                {
+                    Vector3 climbWallDir = FindNearestClimbableWallDir(pos, surfaceNormal);
+                    steer += climbWallDir * 6.0f;
+                }
+                else
+                {
+                    steer += toPreyNorm * 5.8f;
+                }
+            }
         }
         else if (hasMigrationTarget)
         {
@@ -513,6 +593,81 @@ public class CienpiesEnjambre : MonoBehaviour
             float wave = Mathf.Sin(Time.time * 11f - i * 0.9f + wanderPhase) * 0.04f;
             Vector3 side = Vector3.Cross(surfaceNormal, moveDir).normalized;
             bodySegments[i].position = segWorld + side * wave;
+        }
+    }
+
+    static Vector3 FindNearestClimbableWallDir(Vector3 pos, Vector3 surfNormal)
+    {
+        Vector3 tangentA = Vector3.Cross(surfNormal, Mathf.Abs(surfNormal.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+        Vector3 tangentB = Vector3.Cross(surfNormal, tangentA).normalized;
+        Vector3[] dirs = { tangentA, -tangentA, tangentB, -tangentB, (tangentA + tangentB).normalized, (tangentA - tangentB).normalized };
+        float bestDist = float.MaxValue;
+        Vector3 bestDir = tangentA;
+        Vector3 origin = pos + surfNormal * 0.25f;
+
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            if (Physics.Raycast(origin, dirs[i], out RaycastHit hit, 18f, RoomLayerMask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.distance < bestDist)
+                {
+                    bestDist = hit.distance;
+                    bestDir = dirs[i];
+                }
+            }
+        }
+        return bestDir;
+    }
+
+    static void SpawnDarkAuraBite(Vector3 fromPos, Vector3 toPos)
+    {
+        GameObject aura = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        aura.name = "CienpiesDarkAura";
+        Destroy(aura.GetComponent<Collider>());
+        aura.transform.position = Vector3.Lerp(fromPos, toPos, 0.5f);
+        aura.transform.localScale = Vector3.one * 0.55f;
+        Renderer r = aura.GetComponent<Renderer>();
+        if (r != null)
+        {
+            Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            Material m = new Material(s);
+            FantasmitaProtector.ConfigureMaterialTransparent(m);
+            Color c = new Color(0.10f, 0.02f, 0.14f, 0.62f);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.color = c;
+            r.sharedMaterial = m;
+        }
+        aura.AddComponent<DarkAuraFade>();
+    }
+}
+
+public class DarkAuraFade : MonoBehaviour
+{
+    private float age = 0f;
+    private const float lifetime = 0.42f;
+    private Material mat;
+
+    void Start()
+    {
+        Renderer r = GetComponent<Renderer>();
+        if (r != null) mat = r.sharedMaterial;
+    }
+
+    void Update()
+    {
+        age += Time.deltaTime;
+        float t = Mathf.Clamp01(age / lifetime);
+        transform.localScale = Vector3.one * Mathf.Lerp(0.45f, 1.35f, t);
+        if (mat != null)
+        {
+            Color c = new Color(0.10f, 0.02f, 0.14f, Mathf.Lerp(0.62f, 0f, t));
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
+            if (mat.HasProperty("_Color")) mat.color = c;
+        }
+        if (age >= lifetime)
+        {
+            if (mat != null) Destroy(mat);
+            Destroy(gameObject);
         }
     }
 }

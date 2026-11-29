@@ -352,7 +352,8 @@ public class ManiquiLuminoso : MonoBehaviour
                     continue;
 
                 objetivoActual = hit.position;
-                agent.SetDestination(objetivoActual);
+                if (agent != null && agent.enabled && agent.isOnNavMesh)
+                    agent.SetDestination(objetivoActual);
                 return;
             }
         }
@@ -422,12 +423,14 @@ public class ManiquiLuminoso : MonoBehaviour
         if (mejorPuntoSombra != Vector3.zero)
         {
             objetivoActual = mejorPuntoSombra;
-            agent.SetDestination(mejorPuntoSombra);
+            if (agent != null && agent.enabled && agent.isOnNavMesh)
+                agent.SetDestination(mejorPuntoSombra);
         }
         else
         {
             // Si todo alrededor del jugador está hiperiluminado, quedarse en la posición oscura actual y esperar
-            agent.ResetPath();
+            if (agent != null && agent.enabled && agent.isOnNavMesh)
+                agent.ResetPath();
             MirarHacia(player.position);
         }
     }
@@ -458,7 +461,8 @@ public class ManiquiLuminoso : MonoBehaviour
         if (menorLuz < float.MaxValue)
         {
             objetivoActual = mejorEscape;
-            agent.SetDestination(mejorEscape);
+            if (agent != null && agent.enabled && agent.isOnNavMesh)
+                agent.SetDestination(mejorEscape);
         }
     }
 

@@ -87,7 +87,7 @@ public class WorldEventsManager : MonoBehaviour
     /// </summary>
     public void TriggerRandomPanelEvent()
     {
-        int family = Random.Range(0, 3);
+        int family = ProceduralLevelGenerator.IsGravityChangeEnabled ? Random.Range(0, 3) : Random.Range(1, 3);
         if (family == 0 && GravityEventManager.Instance != null)
         {
             GravityEventManager.Instance.StartGravityEvent((GravityEventType)Random.Range(0, 5));
@@ -141,6 +141,12 @@ public class WorldEventsManager : MonoBehaviour
         }
 
         IsQuakeActive = true;
+        // En réplicas sísmicas múltiples (alta tensión), puede emerger un Demonio
+        if (waves >= 2 && ProceduralLevelGenerator.currentLevel > 0 && Random.value < 0.45f)
+        {
+            RoomData[] quakeRooms = FindObjectsByType<RoomData>(FindObjectsSortMode.None);
+            SpawnEventDemonios(quakeRooms, 1);
+        }
         for (int i = 0; i < waves; i++)
         {
             if (SimplePlayerController.Instance != null)
@@ -204,10 +210,11 @@ public class WorldEventsManager : MonoBehaviour
                 break;
 
             case EntitySpawnEventType.Caza:
-                // Caza: aparecen pocas negativas muy cerca del jugador para darle caza
+                // Caza (alta tensión): aparece un Demonio cazador y Fantasmas Corrompidos cerca del jugador
+                SpawnEventDemonios(rooms, 1);
                 SpawnEventCorruptedGhosts(rooms, Random.Range(2, 3), playerT, true);
                 if (AnxietyUI.Instance != null)
-                    AnxietyUI.Instance.MostrarNotificacionTrauma("¡EVENTO: CAZA! Entidades hostiles te acechan muy cerca.", new Color(1f, 0.15f, 0.35f));
+                    AnxietyUI.Instance.MostrarNotificacionTrauma("¡EVENTO: CAZA! Un Demonio y entidades hostiles te acechan.", new Color(1f, 0.15f, 0.35f));
                 break;
         }
     }

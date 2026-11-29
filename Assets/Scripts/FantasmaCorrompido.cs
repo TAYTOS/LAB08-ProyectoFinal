@@ -13,13 +13,14 @@ using UnityEngine;
 public class FantasmaCorrompido : MonoBehaviour
 {
     public const string TipoEntidad = "NEGATIVO";
+    public static readonly List<FantasmaCorrompido> ActiveCorrupted = new List<FantasmaCorrompido>();
 
     [Header("Comportamiento de Acecho / Caza")]
-    public float wanderSpeed = 1.9f;
+    public float wanderSpeed = 1.35f;
     public float playerDetectRadius = 15f;
-    public float stalkSpeed = 3.6f;
-    public float chaseSpeed = 5.6f;
-    public float fleeSpeed = 8.2f;
+    public float stalkSpeed = 2.6f;
+    public float chaseSpeed = 4.1f;
+    public float fleeSpeed = 6.4f;
     public float stalkDistance = 6.5f;
     public float sanityDrainRadius = 6.5f;
     public float minSanityDrainPerSecond = 14f;
@@ -29,7 +30,7 @@ public class FantasmaCorrompido : MonoBehaviour
     public float protectorAvoidRadius = 9.5f;
 
     [Header("Visual y Movimiento Suave")]
-    public float targetModelSize = 2.6f;
+    public float targetModelSize = 3.8f;
     public float modelForwardYawOffset = 180f;
     public float velocitySmoothness = 3.2f;
     public float rotationSmoothness = 4.5f;
@@ -59,7 +60,7 @@ public class FantasmaCorrompido : MonoBehaviour
         {
             root = Instantiate(modelPrefab, spawnPos, Quaternion.identity, parent);
             root.name = "FantasmaCorrompido_Negativo";
-            // Normalizar escala del FBX a ~2.6m para que el Boo sea imponente y claramente visible
+            // Normalizar escala del FBX a ~3.8m para que el Boo sea más grande e imponente
             Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
             if (rends != null && rends.Length > 0)
             {
@@ -67,11 +68,11 @@ public class FantasmaCorrompido : MonoBehaviour
                 for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
                 float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (maxDim > 0.001f)
-                    root.transform.localScale *= (2.6f / maxDim);
+                    root.transform.localScale *= (3.8f / maxDim);
             }
             else
             {
-                root.transform.localScale = Vector3.one * 1.6f;
+                root.transform.localScale = Vector3.one * 2.3f;
             }
         }
         else
@@ -119,6 +120,21 @@ public class FantasmaCorrompido : MonoBehaviour
             health.maxHealth = 20f;
         }
         PrepareTransparentMaterials();
+    }
+
+    void OnEnable()
+    {
+        if (!ActiveCorrupted.Contains(this)) ActiveCorrupted.Add(this);
+    }
+
+    void OnDisable()
+    {
+        ActiveCorrupted.Remove(this);
+    }
+
+    void OnDestroy()
+    {
+        ActiveCorrupted.Remove(this);
     }
 
     void PrepareTransparentMaterials()
@@ -185,13 +201,16 @@ public class FantasmaCorrompido : MonoBehaviour
         {
             float proximityFactor = Mathf.Clamp01(1f - (dist / sanityDrainRadius));
             float drain = Mathf.Lerp(minSanityDrainPerSecond, maxSanityDrainPerSecond, proximityFactor);
-            AnxietyManager.Instance.AddAnxiety(drain * Time.deltaTime);
+            AnxietyManager.Instance.AddAnxiety(drain * Time.deltaTime, AnxietySource.Entity);
 
             if (dist <= closeTerrorRadius && Time.time >= nextCloseTerrorTime)
             {
                 nextCloseTerrorTime = Time.time + 2.5f;
-                AnxietyManager.Instance.AddAnxiety(closeTerrorBurst);
-                spc.AddCameraShake(0.28f, 0.35f);
+                AnxietyManager.Instance.AddAnxiety(closeTerrorBurst, AnxietySource.Entity);
+                Vector3 awayFromGhost = dist > 0.01f ? (toPlayer / dist) : playerT.forward;
+                Vector3 push = (awayFromGhost + spc.CurrentUpDirection * 0.25f).normalized * 18f;
+                spc.ApplyExternalPush(push);
+                spc.AddCameraShake(0.32f, 0.35f);
             }
         }
 

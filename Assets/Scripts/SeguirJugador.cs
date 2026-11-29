@@ -46,7 +46,7 @@ public class SeguirJugador : MonoBehaviour
         // Si EnemyAIController está presente y activo, delega la lógica de navegación completa a él
         if (aiController != null && aiController.enabled) return;
 
-        if (jugador == null || agente == null) return;
+        if (jugador == null || agente == null || !agente.enabled || !agente.isOnNavMesh) return;
 
         // Fallback: seguimiento directo original
         agente.SetDestination(jugador.position);
