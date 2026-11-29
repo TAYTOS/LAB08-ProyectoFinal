@@ -10,6 +10,10 @@
 #
 # Get latest from https://github.com/github/gitignore/blob/main/Unity.gitignore
 #
+Compilado/
+Compilado (2).zip
+Compilado_respaldo_duplicado/
+Compilado/Build/
 .utmp/
 /[Ll]ibrary/
 /[Tt]emp/

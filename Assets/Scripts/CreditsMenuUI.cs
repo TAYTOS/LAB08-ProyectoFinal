@@ -10,7 +10,15 @@ public class CreditsMenuUI : MonoBehaviour
     bool open;
     GameObject previousSelection;
 
+    const string ProjectLicenseText =
+        "LICENCIA DEL JUEGO\n" +
+        "Atribución · No comercial · Sin obras derivadas\n" +
+        "Creative Commons BY-NC-ND 4.0 Internacional\n" +
+        "creativecommons.org/licenses/by-nc-nd/4.0/";
+
     const string CreditsText =
+        "Fobia: Ecos en la oscuridad\n" +
+        "Desarrollado por el equipo de Laboratorio 6.\n\n" +
         "MÚSICA\n" +
         "Tangled Game — Music by Universfield from Pixabay.\n" +
         "Perfil oficial: pixabay.com/users/universfield-28281460/\n" +
@@ -24,6 +32,7 @@ public class CreditsMenuUI : MonoBehaviour
         "Luigi Doll HD — Jared64, Sketchfab, CC BY.\n" +
         "Hairy Monster Centipede Coming Back — Thor5ten, Sketchfab.\n" +
         "Otros modelos: fuente y licencia pendientes en el proyecto.\n\n" +
+        "La licencia del proyecto solo cubre el contenido original del equipo. Los recursos y herramientas de terceros conservan sus propias licencias.\n\n" +
         "La lista de fuentes y licencias también está en Assets/THIRD_PARTY_CREDITS.md.";
 
     public static void Show()
@@ -64,24 +73,58 @@ public class CreditsMenuUI : MonoBehaviour
         OptionsMenuUI.Stretch(backdrop);
         backdrop.gameObject.AddComponent<Image>().color = new Color(0.008f, 0.018f, 0.027f, 0.93f);
 
-        RectTransform card = OptionsMenuUI.CreateRect("Panel de créditos", backdrop, Vector2.zero, new Vector2(780f, 440f));
+        RectTransform card = OptionsMenuUI.CreateRect("Panel de créditos", backdrop, Vector2.zero, new Vector2(860f, 510f));
         card.gameObject.AddComponent<Image>().color = new Color(0.045f, 0.075f, 0.095f, 1f);
         Outline outline = card.gameObject.AddComponent<Outline>();
         outline.effectColor = new Color(0.22f, 0.65f, 0.61f, 0.62f);
         outline.effectDistance = new Vector2(2f, -2f);
 
-        Text title = OptionsMenuUI.CreateText(card, "Título", "CRÉDITOS", new Vector2(0f, 185f),
-            new Vector2(700f, 42f), 28, TextAnchor.MiddleCenter);
+        Text title = OptionsMenuUI.CreateText(card, "Título", "CRÉDITOS", new Vector2(0f, 210f),
+            new Vector2(780f, 40f), 28, TextAnchor.MiddleCenter);
         title.fontStyle = FontStyle.Bold;
         title.color = new Color(0.62f, 0.94f, 0.85f);
-        Text credits = OptionsMenuUI.CreateText(card, "Fuentes", CreditsText, new Vector2(0f, -4f),
-            new Vector2(700f, 315f), 15, TextAnchor.UpperLeft);
+
+        Text license = OptionsMenuUI.CreateText(card, "Licencia del proyecto", ProjectLicenseText,
+            new Vector2(0f, 158f), new Vector2(810f, 58f), 14, TextAnchor.MiddleCenter);
+        license.fontSize = 13;
+        license.color = new Color(0.75f, 0.96f, 0.85f);
+        license.lineSpacing = 1.02f;
+
+        RectTransform viewport = OptionsMenuUI.CreateRect("Lista desplazable de créditos", card,
+            new Vector2(0f, -22f), new Vector2(800f, 290f));
+        Image viewportBackground = viewport.gameObject.AddComponent<Image>();
+        viewportBackground.color = new Color(0.025f, 0.04f, 0.05f, 0.72f);
+        viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+
+        ScrollRect scroll = viewport.gameObject.AddComponent<ScrollRect>();
+        scroll.viewport = viewport;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 32f;
+
+        Text credits = OptionsMenuUI.CreateText(viewport, "Fuentes", CreditsText, Vector2.zero,
+            new Vector2(770f, 0f), 15, TextAnchor.UpperLeft);
+        credits.rectTransform.anchorMin = new Vector2(0f, 1f);
+        credits.rectTransform.anchorMax = new Vector2(1f, 1f);
+        credits.rectTransform.pivot = new Vector2(0.5f, 1f);
+        credits.rectTransform.anchoredPosition = new Vector2(0f, -12f);
+        credits.rectTransform.sizeDelta = new Vector2(-24f, 0f);
         credits.horizontalOverflow = HorizontalWrapMode.Wrap;
-        credits.verticalOverflow = VerticalWrapMode.Truncate;
+        credits.verticalOverflow = VerticalWrapMode.Overflow;
         credits.lineSpacing = 1.12f;
         credits.color = new Color(0.88f, 0.92f, 0.93f);
+        ContentSizeFitter contentFitter = credits.gameObject.AddComponent<ContentSizeFitter>();
+        contentFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+        contentFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        scroll.content = credits.rectTransform;
 
-        OptionsMenuUI.CreateButton(card, "Cerrar créditos", "Volver", new Vector2(0f, -187f),
-            new Vector2(220f, 40f), Close);
+        Text scrollHint = OptionsMenuUI.CreateText(card, "Ayuda de desplazamiento",
+            "Usa la rueda del mouse para leer todas las fuentes", new Vector2(0f, -185f),
+            new Vector2(600f, 22f), 13, TextAnchor.MiddleCenter);
+        scrollHint.color = new Color(0.65f, 0.75f, 0.77f);
+
+        OptionsMenuUI.CreateButton(card, "Cerrar créditos", "Volver", new Vector2(0f, -220f),
+            new Vector2(240f, 40f), Close);
     }
 }

@@ -57,7 +57,8 @@ public class DemonioEntidad : MonoBehaviour
             foreach (Camera cam in root.GetComponentsInChildren<Camera>(true)) Destroy(cam.gameObject);
             foreach (AudioListener al in root.GetComponentsInChildren<AudioListener>(true)) Destroy(al);
             foreach (Rigidbody rb in root.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
-            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true)) Destroy(nav);
+            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true))
+                if (nav != null) nav.enabled = false;
             foreach (CharacterController cc in root.GetComponentsInChildren<CharacterController>(true)) Destroy(cc);
             foreach (Animator anim in root.GetComponentsInChildren<Animator>(true)) anim.applyRootMotion = false;
 

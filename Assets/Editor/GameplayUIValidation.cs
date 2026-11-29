@@ -9,6 +9,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using TMPro;
 
 // -executeMethod GameplayUIValidation.Run -courseValidationReport <json>
@@ -193,6 +195,8 @@ public static class GameplayUIValidation
         Record("editor.originalSceneSetupRestored", same);
         WriteReport();
         Debug.Log("Gameplay UI validation " + report.status + ". Report: " + path);
+        if (Array.IndexOf(Environment.GetCommandLineArgs(), "-courseExitAfterValidation") >= 0)
+            EditorApplication.Exit(Passed() ? 0 : 1);
     }
 
     static Button FindButton(string first, string second = "")
@@ -204,6 +208,18 @@ public static class GameplayUIValidation
             foreach (TMP_Text text in button.GetComponentsInChildren<TMP_Text>(true)) label += text.text;
             label = label.ToLowerInvariant();
             if (label.Contains(first) || (!string.IsNullOrEmpty(second) && label.Contains(second))) return button;
+        }
+        return null;
+    }
+
+    static Button FindButtonExact(string expected)
+    {
+        foreach (Button button in UnityEngine.Object.FindObjectsByType<Button>(FindObjectsSortMode.None))
+        {
+            string label = "";
+            foreach (Text text in button.GetComponentsInChildren<Text>(true)) label += text.text;
+            foreach (TMP_Text text in button.GetComponentsInChildren<TMP_Text>(true)) label += text.text;
+            if (string.Equals(label.Trim(), expected, StringComparison.OrdinalIgnoreCase)) return button;
         }
         return null;
     }
@@ -290,6 +306,8 @@ public static class GameplayUIValidation
     static IEnumerator Validate()
     {
         Time.timeScale = 1;
+        Record("playerSettings.startsMaximized", PlayerSettings.fullScreenMode == FullScreenMode.MaximizedWindow
+            && PlayerSettings.defaultIsNativeResolution);
         SceneManager.LoadScene("mainmenu", LoadSceneMode.Single);
         for (int i = 0; i < 3; i++) yield return null;
         Canvas.ForceUpdateCanvases();
@@ -330,8 +348,13 @@ public static class GameplayUIValidation
         Record("mainMenu.howToCloses", !GameIntroductionUI.IsOpen && Mathf.Approximately(Time.timeScale, 1));
 
         ProceduralLevelGenerator.currentLevel = 1;
-        SceneManager.LoadScene("GameScene", LoadSceneMode.Single);
+        Button play = FindButtonExact("jugar");
+        Record("mainMenu.playVisible", play != null && play.isActiveAndEnabled && play.interactable);
+        if (play != null) play.onClick.Invoke();
+        else SceneManager.LoadScene("GameScene", LoadSceneMode.Single);
         yield return null;
+        Record("mainMenu.playLoadsGameScene", SceneManager.GetActiveScene().name == "GameScene",
+            "activeScene=" + SceneManager.GetActiveScene().name);
         double deadline = EditorApplication.timeSinceStartup + 35;
         SimplePlayerController player = null; GameplayStatusHUD hud = null;
         while (EditorApplication.timeSinceStartup < deadline)
@@ -342,8 +365,12 @@ public static class GameplayUIValidation
                 && hud.MissionRect != null && hud.KillCounterRect != null) break;
             yield return null;
         }
-        Record("gameplay.hudAndPlayerInstalled", player != null && hud != null && hud.KeynoteCounterRect != null
-            && hud.MissionRect != null && hud.KillCounterRect != null);
+        bool gameplayUiReady = player != null && hud != null && hud.KeynoteCounterRect != null
+            && hud.MissionRect != null && hud.KillCounterRect != null;
+        Record("gameplay.hudAndPlayerInstalled", gameplayUiReady,
+            "scene=" + SceneManager.GetActiveScene().name + "; player=" + (player != null)
+            + "; hud=" + (hud != null) + "; counters=" + (hud != null && hud.KeynoteCounterRect != null
+            && hud.MissionRect != null && hud.KillCounterRect != null));
         // The first-game introduction opens from a coroutine one frame after Start.
         for (int frame = 0; frame < 3; frame++) yield return null;
         Record("gameplay.introductionOpensFirstTime", GameIntroductionUI.IsOpen);
@@ -382,6 +409,36 @@ public static class GameplayUIValidation
             && Cursor.visible == beforeIntroCursor,
             "before=" + beforeIntroTime + "/" + beforeIntroLock + "/" + beforeIntroCursor
             + "; after=" + Time.timeScale + "/" + Cursor.lockState + "/" + Cursor.visible);
+
+        Keyboard keyboard = Keyboard.current;
+        bool temporaryKeyboard = false;
+        if (keyboard == null)
+        {
+            keyboard = InputSystem.AddDevice<Keyboard>();
+            temporaryKeyboard = keyboard != null;
+        }
+        if (player != null && keyboard != null)
+        {
+            bool startedOff = !player.IsFlashlightOn;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F));
+            for (int frame = 0; frame < 2; frame++) yield return null;
+            bool turnedOn = player.IsFlashlightOn;
+            if (Capture("flashlight-on")) for (int frame = 0; frame < 2; frame++) yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            for (int frame = 0; frame < 2; frame++) yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F));
+            for (int frame = 0; frame < 2; frame++) yield return null;
+            bool turnedOff = !player.IsFlashlightOn;
+            if (Capture("flashlight-off")) for (int frame = 0; frame < 2; frame++) yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Record("flashlight.FTurnsOnAndOff", startedOff && turnedOn && turnedOff,
+                "initiallyOff=" + startedOff + "; onAfterF=" + turnedOn + "; offAfterNextF=" + turnedOff
+                + "; virtualKeyboard=" + temporaryKeyboard);
+        }
+        else Record("flashlight.FTurnsOnAndOff", false,
+            "Player or Input System keyboard was unavailable.");
+        if (temporaryKeyboard && keyboard != null) InputSystem.RemoveDevice(keyboard);
 
         CursorLockMode beforePauseLock = Cursor.lockState;
         bool beforePauseCursor = Cursor.visible;
