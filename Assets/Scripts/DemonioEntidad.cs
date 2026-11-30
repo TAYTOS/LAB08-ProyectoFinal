@@ -26,8 +26,6 @@ public class DemonioEntidad : MonoBehaviour
     public float strongPushForce = 40f;
     public float attackAnxiety = 32f;
     public float surfaceOffset = 0.25f;
-    [Tooltip("Ajuste fino de orientación del FBX (mounstro_caminar.fbx en 4 patas: patas al suelo, lomo arriba, cabeza al frente).")]
-    public Vector3 modelRotationOffsetEuler = new Vector3(-90f, 0f, 0f);
     public AnimationClip embeddedWalkClip;
 
     private EnemyHealth health;
@@ -47,17 +45,20 @@ public class DemonioEntidad : MonoBehaviour
     public static DemonioEntidad Create(Vector3 spawnPos, GameObject modelPrefab, Vector3 initialUpNormal, Transform parent = null)
     {
         Vector3 normal = initialUpNormal.sqrMagnitude > 0.01f ? initialUpNormal.normalized : Vector3.up;
-        Quaternion initRot = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.Euler(-90f, 0f, 0f);
+        Quaternion initRot = Quaternion.FromToRotation(Vector3.up, normal);
 
         GameObject root;
         if (modelPrefab != null)
         {
-            root = Instantiate(modelPrefab, spawnPos, initRot, parent);
-            root.name = "Demonio_Cazador";
+            root = new GameObject("Demonio_Cazador");
+            root.transform.SetParent(parent, false);
+            root.transform.SetPositionAndRotation(spawnPos, initRot);
+            GameObject model = Instantiate(modelPrefab, root.transform, false);
             foreach (Camera cam in root.GetComponentsInChildren<Camera>(true)) Destroy(cam.gameObject);
             foreach (AudioListener al in root.GetComponentsInChildren<AudioListener>(true)) Destroy(al);
             foreach (Rigidbody rb in root.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
-            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true)) Destroy(nav);
+            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true))
+                if (nav != null) nav.enabled = false;
             foreach (CharacterController cc in root.GetComponentsInChildren<CharacterController>(true)) Destroy(cc);
             foreach (Animator anim in root.GetComponentsInChildren<Animator>(true)) anim.applyRootMotion = false;
 
@@ -67,7 +68,7 @@ public class DemonioEntidad : MonoBehaviour
                 Bounds b = rends[0].bounds;
                 for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
                 float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
-                if (maxDim > 0.001f) root.transform.localScale *= (2.2f / maxDim);
+                if (maxDim > 0.001f) model.transform.localScale *= (2.2f / maxDim);
             }
         }
         else
@@ -118,6 +119,8 @@ public class DemonioEntidad : MonoBehaviour
         DemonioEntidad d = root.AddComponent<DemonioEntidad>();
         d.surfaceNormal = normal;
         d.footPivotOffset = computedFootOffset;
+        d.embeddedWalkClip = ProceduralLevelGenerator.Instance != null
+            ? ProceduralLevelGenerator.Instance.demonioWalkClip : null;
         d.SetupEmbeddedAnimation();
 
         if (EntityManager.Instance != null)
@@ -218,10 +221,17 @@ public class DemonioEntidad : MonoBehaviour
         }
 
         // 2. Priorizar y dar caza al jugador con Flocking de manada (separación + alineación + cohesión)
-        Vector3 toPlayer = spc.transform.position - transform.position;
+        bool playerProtected = SafeRoomProtection.ProtectsPlayer;
+        bool retreating = SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat);
+        if (playerProtected && !retreating)
+        {
+            if (animPlayable.IsValid()) animPlayable.SetSpeed(0);
+            return;
+        }
+        Vector3 toPlayer = (retreating ? retreat : spc.transform.position) - transform.position;
         float dist = toPlayer.magnitude;
 
-        Vector3 flockSteer = ComputeHunterFlocking();
+        Vector3 flockSteer = retreating ? Vector3.zero : ComputeHunterFlocking();
         Vector3 combinedDir = toPlayer.normalized + flockSteer * 0.65f;
         Vector3 tangentToPlayer = Vector3.ProjectOnPlane(combinedDir, surfaceNormal);
         if (tangentToPlayer.sqrMagnitude > 0.01f)
@@ -234,7 +244,7 @@ public class DemonioEntidad : MonoBehaviour
         }
 
         // 3. Empuje fuerte al alcanzar al jugador
-        if (dist <= attackRange && Time.time >= nextAttackTime)
+        if (!retreating && !playerProtected && dist <= attackRange && Time.time >= nextAttackTime)
         {
             nextAttackTime = Time.time + attackCooldown;
             Vector3 pushDir = (dist > 0.01f ? toPlayer / dist : moveDir) + spc.CurrentUpDirection * 0.4f;
@@ -245,13 +255,13 @@ public class DemonioEntidad : MonoBehaviour
         }
 
         // 4. Arrastrarse/moverse por piso, paredes y techo (agnóstico a gravedad)
-        float speed = isRunning ? runSpeed : walkSpeed;
+        float speed = retreating || isRunning ? runSpeed : walkSpeed;
         Crawl6D(speed * dt, toPlayer);
 
         Vector3 forwardOnPlane = Vector3.ProjectOnPlane(moveDir, surfaceNormal);
         if (forwardOnPlane.sqrMagnitude > 0.001f)
         {
-            Quaternion targetRot = Quaternion.LookRotation(forwardOnPlane.normalized, surfaceNormal) * Quaternion.Euler(modelRotationOffsetEuler);
+            Quaternion targetRot = Quaternion.LookRotation(forwardOnPlane.normalized, surfaceNormal);
             transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, dt * 6f);
         }
     }

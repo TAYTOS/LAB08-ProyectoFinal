@@ -367,6 +367,15 @@ public class ManiquiLuminoso : MonoBehaviour
     {
         if (agent == null || !agent.isOnNavMesh || player == null) return;
 
+        if (SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat))
+        {
+            retreat.y = transform.position.y;
+            if (EntityManager.TryFindNavigablePoint(retreat, null, out Vector3 exit))
+                agent.SetDestination(exit);
+            return;
+        }
+
+        if (SafeRoomProtection.ProtectsPlayer) return;
         distanciaAlJugador = Vector3.Distance(transform.position, player.position);
 
         if (Time.time < proximaDecision) return;

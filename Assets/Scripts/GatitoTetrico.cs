@@ -80,7 +80,8 @@ public class GatitoTetrico : MonoBehaviour
             foreach (Camera cam in root.GetComponentsInChildren<Camera>(true)) Destroy(cam.gameObject);
             foreach (AudioListener al in root.GetComponentsInChildren<AudioListener>(true)) Destroy(al);
             foreach (Rigidbody rb in root.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
-            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true)) Destroy(nav);
+            foreach (UnityEngine.AI.NavMeshAgent nav in root.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>(true))
+                if (nav != null) nav.enabled = false;
             foreach (CharacterController cc in root.GetComponentsInChildren<CharacterController>(true)) Destroy(cc);
             foreach (Animator anim in root.GetComponentsInChildren<Animator>(true)) anim.applyRootMotion = false;
 
@@ -291,7 +292,12 @@ public class GatitoTetrico : MonoBehaviour
         Vector3 desiredDir = moveDir;
         float speed;
 
-        if (IsHostile)
+        if (IsHostile && SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat))
+        {
+            desiredDir = retreat - transform.position;
+            speed = baseMoveSpeed;
+        }
+        else if (IsHostile)
         {
             // Movimiento solo un poco acelerado, y DISMINUYE conforme crece de tamaño
             float sizeProgress = Mathf.InverseLerp(1f, Mathf.Max(1.05f, maxHostileScale), currentScaleMultiplier);
@@ -310,7 +316,7 @@ public class GatitoTetrico : MonoBehaviour
                 if (dist <= reach && Time.time >= nextAttackTime)
                 {
                     nextAttackTime = Time.time + attackCooldown;
-                    if (isPlayerTarget)
+                    if (isPlayerTarget && !SafeRoomProtection.ProtectsPlayer)
                     {
                         // Los ataques del Gatito Tétrico ignoran efectos, buffs y debuffs
                         if (AnxietyManager.Instance != null)

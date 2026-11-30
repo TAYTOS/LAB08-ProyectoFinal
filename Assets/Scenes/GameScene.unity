@@ -2981,10 +2981,9 @@ MonoBehaviour:
     baseMapDepth: 40
     baseKeynotes: 5
     baseEnemies: 1
-    mapSizeIncreasePerLevel: 20
-    keynotesIncreasePerLevel: 2
+    mapSizeIncreasePerLevel: 4
+    keynotesIncreasePerLevel: 1
     enemiesIncreasePerLevel: 1
-    maxLevel: 2
   useRandomSeed: 1
   levelSeed: baobas
   seedActual: 0
@@ -3226,12 +3225,14 @@ MonoBehaviour:
   spawnCienpiesPequenos: 1
   maniquiLuminosoPrefab: {fileID: 0}
   spawnManiquiLuminoso: 1
-  fantasmitaProtectorPrefab: {fileID: 0}
-  fantasmaCorrompidoPrefab: {fileID: 0}
-  maniquiGoalkeeperPrefab: {fileID: 0}
-  monstruoScaryPrefab: {fileID: 0}
-  demonioCaminarPrefab: {fileID: 0}
-  gatitoTetricoPrefab: {fileID: 0}
+  fantasmitaProtectorPrefab: {fileID: 919132149155446097, guid: 3c98dcdb9d3f27247a4e0f8c88aecdc4, type: 3}
+  fantasmaCorrompidoPrefab: {fileID: 919132149155446097, guid: a874c1a0f971665438275809c85ba1f2, type: 3}
+  maniquiGoalkeeperPrefab: {fileID: 919132149155446097, guid: c3d4e5f6a7b8091a2b3c4d5e6f7a8b03, type: 3}
+  monstruoScaryPrefab: {fileID: 919132149155446097, guid: 34a08931876b8ae4d822ba99741a8b23, type: 3}
+  demonioCaminarPrefab: {fileID: 919132149155446097, guid: bc473cfbe768d744bbd18dff8e0b34a8, type: 3}
+  gatitoTetricoPrefab: {fileID: 2706799682320172140, guid: b01a620eebe73ad4eb505ef096d98347, type: 3}
+  demonioWalkClip: {fileID: -623603649343465320, guid: bc473cfbe768d744bbd18dff8e0b34a8, type: 3}
+  monstruoWalkClip: {fileID: -203655887218126122, guid: 34a08931876b8ae4d822ba99741a8b23, type: 3}
   generarArquitectura3D: 1
   probabilidadHabitacion3D: 0.85
   minimoHabitaciones3D: 2
@@ -3529,6 +3530,7 @@ MonoBehaviour:
   sprintSpeed: 8
   gravity: -9.81
   jumpHeight: 2.2
+  fallGravityMultiplier: 1.65
   coyoteTime: 0.18
   jumpBufferTime: 0.15
   groundCheckLayers:

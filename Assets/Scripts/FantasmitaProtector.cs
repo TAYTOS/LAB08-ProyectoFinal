@@ -128,6 +128,7 @@ public class FantasmitaProtector : MonoBehaviour
     {
         ActiveProtectors.Remove(this);
         if (health != null) health.OnDeath -= HandleDeathSpawnCorrupted;
+        foreach (Material material in ghostMaterials) Destroy(material);
     }
 
     public void InitializeLoop(Vector3 startPoint)
@@ -370,17 +371,7 @@ public class FantasmitaProtector : MonoBehaviour
             Renderer r = renderers[i];
             if (r == null || r.GetComponentInParent<Canvas>() != null) continue;
             r.enabled = true;
-            Material[] mats = r.materials;
-            for (int m = 0; m < mats.Length; m++)
-            {
-                Material mat = mats[m];
-                if (mat == null) continue;
-                ConfigureMaterialTransparent(mat);
-                mat.EnableKeyword("_EMISSION");
-                if (mat.HasProperty("_EmissionColor"))
-                    mat.SetColor("_EmissionColor", new Color(0.42f, 0.86f, 1.0f) * 0.65f);
-                ghostMaterials.Add(mat);
-            }
+            ApplySpectralMaterials(r, new Color(0.58f, 0.90f, 1f), ghostMaterials);
         }
 
         if (allyGlowLight == null)
@@ -395,6 +386,35 @@ public class FantasmitaProtector : MonoBehaviour
             allyGlowLight.range = 7.0f;
             allyGlowLight.intensity = 1.6f;
         }
+    }
+
+    internal static Material CreateSpectralMaterial(Color tint)
+    {
+        // La plantilla guarda la variante transparente en el Player.
+        Material material = new Material(Resources.Load<Material>("Materials/EspectralURP"));
+        material.SetColor("_BaseColor", tint);
+        return material;
+    }
+
+    internal static void ApplySpectralMaterials(Renderer renderer, Color tint, List<Material> ownedMaterials)
+    {
+        Material[] slots = renderer.sharedMaterials;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            Material source = slots[i];
+            Material spectral = CreateSpectralMaterial(tint);
+            if (source != null && source.mainTexture != null)
+            {
+                spectral.mainTexture = source.mainTexture;
+                spectral.mainTextureScale = source.mainTextureScale;
+                spectral.mainTextureOffset = source.mainTextureOffset;
+            }
+
+            slots[i] = spectral;
+            ownedMaterials.Add(spectral);
+        }
+
+        renderer.sharedMaterials = slots;
     }
 
     public static void ConfigureMaterialTransparent(Material mat)

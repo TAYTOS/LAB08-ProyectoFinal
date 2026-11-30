@@ -223,7 +223,8 @@ public class ManiquiEntidad : MonoBehaviour
         }
 
         // 2. Desplazarse suavemente pegado al plano del suelo real sin atravesar muros ni caminar sobre el vacío
-        Vector3 toGoal = patrolTarget - transform.position;
+        Vector3 toGoal = (SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat)
+            ? retreat : patrolTarget) - transform.position;
         Vector3 planar = Vector3.ProjectOnPlane(toGoal, surfaceNormal);
         if (planar.sqrMagnitude > 0.6f)
         {
@@ -247,7 +248,7 @@ public class ManiquiEntidad : MonoBehaviour
         }
 
         // 3. Buscar objetivo para disparar (protegiendo luz / oscuridad, o respondiendo si fue provocado)
-        if (Time.time >= nextShootTime)
+        if (!SafeRoomProtection.TryGetRetreatTarget(transform.position, out _) && Time.time >= nextShootTime)
         {
             if (TryFindDefenseTarget(out Vector3 targetPos, out bool isPlayerTarget))
             {
@@ -358,7 +359,7 @@ public class ManiquiEntidad : MonoBehaviour
         {
             float pDistSq = (spc.transform.position - pos).sqrMagnitude;
             bool playerThreatensProtected = !IsLightAlignment && spc.IsFlashlightOn && pDistSq <= 81f;
-            if ((Time.time < provokedUntil || playerThreatensProtected) && pDistSq <= rangeSq)
+            if (!SafeRoomProtection.ProtectsPlayer && (Time.time < provokedUntil || playerThreatensProtected) && pDistSq <= rangeSq)
             {
                 targetPos = spc.transform.position + spc.CurrentUpDirection * 0.8f;
                 isPlayerTarget = true;
@@ -418,7 +419,7 @@ public class ManiquiEntidad : MonoBehaviour
 
     void TransformIntoMonsterFromIsolation()
     {
-        if (spawnedMonsterOnDeath) return;
+        if (spawnedMonsterOnDeath || !CampaignProgress.Includes(CampaignProgress.MonsterLevel)) return;
         HandleDeathSpawnMonster();
 
         if (SimplePlayerController.Instance != null && AnxietyUI.Instance != null)
@@ -441,7 +442,8 @@ public class ManiquiEntidad : MonoBehaviour
         GameObject monsterPrefab = ProceduralLevelGenerator.Instance != null
             ? ProceduralLevelGenerator.Instance.ResolveMonstruoPrefab()
             : null;
-        MonstruoEntidad.Create(transform.position, monsterPrefab, surfaceNormal, null);
+        if (CampaignProgress.Includes(CampaignProgress.MonsterLevel))
+            MonstruoEntidad.Create(transform.position, monsterPrefab, surfaceNormal, null);
     }
 }
 
@@ -498,6 +500,7 @@ public class ManiquiProjectile : MonoBehaviour
 
             if (hit.transform.CompareTag("Player"))
             {
+                if (SafeRoomProtection.ProtectsPlayer) { Destroy(gameObject); return; }
                 if (AnxietyManager.Instance != null)
                     AnxietyManager.Instance.AddAnxiety(playerAnxiety, AnxietySource.ObjectEntity);
                 if (SimplePlayerController.Instance != null)

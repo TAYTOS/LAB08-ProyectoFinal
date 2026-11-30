@@ -57,7 +57,7 @@ public class MissionManager : MonoBehaviour
         }
         canEscapeToStart = false;
         collectedKeynotes = 0;
-        currentMissionText = "MISIÓN: Busca y reúne los paneles.";
+        currentMissionText = $"NIVEL {CampaignProgress.CurrentNumber}/{CampaignProgress.LevelCount} · Reúne los paneles.";
         currentMissionColor = Color.white;
         isMissionUIActive = true;
     }
@@ -197,7 +197,8 @@ public class MissionManager : MonoBehaviour
             AnxietyManager.Instance.ClearPresumptiveTraumas();
         }
 
-        if (ProceduralLevelGenerator.Instance != null && ProceduralLevelGenerator.currentLevel >= ProceduralLevelGenerator.Instance.progressionSettings.maxLevel)
+        CampaignProgress.CompleteCurrentLevel();
+        if (CampaignProgress.IsReplay || CampaignProgress.CurrentNumber == CampaignProgress.LevelCount)
         {
             // JUEGO COMPLETADO AL 100%
             currentMissionText = "¡HAS ESCAPADO CON ÉXITO!";
@@ -252,9 +253,6 @@ public class MissionManager : MonoBehaviour
         // Esperar unos segundos de suspense
         yield return new WaitForSeconds(2f);
 
-        // Reiniciar progresión de niveles para futuras partidas
-        ProceduralLevelGenerator.currentLevel = 0;
-
         // Crear Canvas Dinámico con escalado y raycaster
         GameObject winCanvasObj = new GameObject("VictoryCanvas");
         Canvas winCanvas = winCanvasObj.AddComponent<Canvas>();
@@ -280,7 +278,9 @@ public class MissionManager : MonoBehaviour
         GameObject textObj = new GameObject("VictoryText");
         textObj.transform.SetParent(winCanvasObj.transform, false);
         TMPro.TextMeshProUGUI vicText = textObj.AddComponent<TMPro.TextMeshProUGUI>();
-        vicText.text = "FELICITACIONES !!!\n\nGracias por jugar\nTe esperamos en una nueva experiencia de inmersión";
+        vicText.text = CampaignProgress.IsReplay
+            ? $"NIVEL {CampaignProgress.CurrentNumber} SUPERADO\n\nPuedes elegir otro nivel desde el menú."
+            : "CAMPAÑA COMPLETADA\n\nSuperaste los 6 niveles.\nYa puedes repetir cualquiera desde el menú.";
         vicText.alignment = TMPro.TextAlignmentOptions.Center;
         vicText.color = new Color(1f, 0.85f, 0.3f, 1f);
         vicText.fontSize = 40;

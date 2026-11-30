@@ -1,5 +1,11 @@
 # Créditos y licencias de recursos
 
+## Licencia del contenido original
+
+El contenido creativo original del equipo para **Fobia: Ecos en la oscuridad** se ofrece bajo la licencia [Creative Commons Atribución-NoComercial-SinDerivadas 4.0 Internacional (CC BY-NC-ND 4.0)](https://creativecommons.org/licenses/by-nc-nd/4.0/): requiere atribución, no permite el uso comercial y no permite compartir adaptaciones. La atribución del proyecto en el juego es **Equipo de Laboratorio 6**.
+
+Esta declaración cubre únicamente el contenido original del equipo. Los recursos de terceros descritos abajo conservan sus licencias propias y no se relicencian con esta licencia.
+
 ## Recursos con fuente identificada
 
 - **Tangled Game** — Universfield, vía Pixabay. Uso integrado bajo la Pixabay Content License. Atribución mostrada: “Music by Universfield from Pixabay”. [Perfil oficial de Universfield](https://pixabay.com/users/universfield-28281460/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=167992) · [Pista](https://pixabay.com/music/ambient-tangled-game-167992/) · [Licencia](https://pixabay.com/service/license-summary/).

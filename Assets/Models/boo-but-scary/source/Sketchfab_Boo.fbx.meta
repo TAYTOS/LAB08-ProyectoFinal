@@ -3,7 +3,22 @@ guid: a874c1a0f971665438275809c85ba1f2
 ModelImporter:
   serializedVersion: 24200
   internalIDToNameTable: []
-  externalObjects: {}
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Fantasmico1
+    second: {fileID: 2100000, guid: fb9961b3021cbd946b325754d266623c, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Ojo_aiStandardSurface1
+    second: {fileID: 2100000, guid: 25d2bb4db32a8064e9373017b66111fe, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Ojo_aiStandardSurface2
+    second: {fileID: 2100000, guid: 0dcad86bb1bbfc74883dbdbf8c7dfa52, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0

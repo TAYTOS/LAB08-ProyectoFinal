@@ -287,7 +287,8 @@ public class RoomCubeMapUI : MonoBehaviour
         if (!returning) return;
 
         ProceduralLevelGenerator gen = ProceduralLevelGenerator.Instance;
-        if (gen == null || !gen.TryGetStartRoomData(out RoomData startRoom))
+        RoomData startRoom = null;
+        if (gen == null || !gen.TryGetStartRoomData(out startRoom))
         {
             returnHintText.text = "REGRESA AL INICIO";
             return;

@@ -98,7 +98,7 @@ public class AnxietyManager : MonoBehaviour
 
     public void AddAnxiety(float amount, AnxietySource source = AnxietySource.Environment, bool ignoreProtections = false)
     {
-        if (isDead) return;
+        if (isDead || SafeRoomProtection.ProtectsPlayer) return;
         float gain = Mathf.Max(0f, amount);
         if (!ignoreProtections)
         {
@@ -566,7 +566,7 @@ public class AnxietyManager : MonoBehaviour
 
         if (!isDead)
         {
-            if (currentAnxiety >= maxAnxiety)
+            if (currentAnxiety >= maxAnxiety && !SafeRoomProtection.ProtectsPlayer)
             {
                 deathTimer += Time.deltaTime;
                 if (deathTimer >= timeToDie)
@@ -581,7 +581,7 @@ public class AnxietyManager : MonoBehaviour
         }
 
         // Se ejecuta cada frame, es ligero
-        CalculateEnvironmentalAnxiety();
+        CalculateEnvironmentalAnxiety(Time.deltaTime);
         EvaluatePhobiaUnlocks();
         UpdateTraumaHealing();
         CheckConsequences();
@@ -798,30 +798,27 @@ public class AnxietyManager : MonoBehaviour
         currentlyVisibleRooms = roomsToShow;
     }
 
-    void CalculateEnvironmentalAnxiety()
+    void CalculateEnvironmentalAnxiety(float deltaTime)
     {
+        if (SafeRoomProtection.ProtectsPlayer)
+        {
+            Calm(50f * deltaTime);
+            return;
+        }
+
         if (PlayerPowerState.Instance != null && PlayerPowerState.Instance.IsEmpowered)
         {
             if (activeGlitchWalls.Count > 0) LimpiarParedesParanoia();
             return;
         }
 
-        // Actualizar siempre el conteo de Hadas Madrinas cercanas (incluso en puertas/rampas donde currentRoom == null)
         HadaMadrina.UpdateGlobalPlayerFairyBuff();
+
         if (currentRoom == null)
         {
             float fairyCalm = HadaMadrina.IsPlayerInvulnerableToAnxiety ? 18f : HadaMadrina.PlayerRecoveryBonusPerSecond;
             if (fairyCalm > 0f)
-                currentAnxiety = Mathf.Clamp(currentAnxiety - fairyCalm * Time.deltaTime, 0f, maxAnxiety);
-            return;
-        }
-
-        // Si estamos en un espacio seguro, la ansiedad baja rápidamente y no se activan fobias
-        if (currentRoom.archetype == RoomArchetype.SafeRoom)
-        {
-            float safeRoomAnxietyChange = -50f; 
-            currentAnxiety = Mathf.Clamp(currentAnxiety + safeRoomAnxietyChange * Time.deltaTime, 0f, maxAnxiety);
-            if (activeGlitchWalls.Count > 0) LimpiarParedesParanoia();
+                currentAnxiety = Mathf.Clamp(currentAnxiety - fairyCalm * deltaTime, 0f, maxAnxiety);
             return;
         }
 
@@ -877,7 +874,7 @@ public class AnxietyManager : MonoBehaviour
         }
 
         // Aplicamos el cambio
-        currentAnxiety = Mathf.Clamp(currentAnxiety + anxietyChange * Time.deltaTime, 0f, maxAnxiety);
+        currentAnxiety = Mathf.Clamp(currentAnxiety + anxietyChange * deltaTime, 0f, maxAnxiety);
     }
 
     void CalculateProximityAnxiety()
@@ -936,8 +933,30 @@ public class AnxietyManager : MonoBehaviour
         }
     }
 
+    private GameObject fearSpawnedEntity;
+
     void CheckConsequences()
     {
+        if (SafeRoomProtection.ProtectsPlayer)
+        {
+            if (currentAnxiety < entitySpawnThreshold - 20f)
+            {
+                hasTriggeredEntity = false;
+                if (fearSpawnedEntity != null)
+                {
+                    if (fearSpawnedEntity.GetComponent<DemonioEntidad>() != null)
+                    {
+                        if (EntityManager.Instance != null) EntityManager.Instance.UnregisterEntity(fearSpawnedEntity);
+                        Destroy(fearSpawnedEntity);
+                    }
+                    else if (EntityManager.Instance != null)
+                        EntityManager.Instance.DespawnEntity(fearSpawnedEntity);
+                    fearSpawnedEntity = null;
+                }
+            }
+            return;
+        }
+
         if (currentAnxiety >= criticalThreshold && !hasTriggeredConsequence)
         {
             hasTriggeredConsequence = true;
@@ -949,7 +968,8 @@ public class AnxietyManager : MonoBehaviour
             hasTriggeredConsequence = false;
         }
 
-        if (currentAnxiety >= entitySpawnThreshold && !hasTriggeredEntity)
+        if (currentAnxiety >= entitySpawnThreshold && !hasTriggeredEntity
+            && (fearSpawnedEntity == null || !fearSpawnedEntity.activeInHierarchy))
         {
             hasTriggeredEntity = true;
             SpawnChasingEntity();
@@ -982,6 +1002,7 @@ public class AnxietyManager : MonoBehaviour
 
     void SpawnChasingEntity()
     {
+        if (!CampaignProgress.Includes(CampaignProgress.DemonLevel)) return;
         // En eventos de alta tensión (ansiedad extrema), invocar un Demonio si el jugador está fuera del radio seguro (30m)
         bool inSafeRadius = ProceduralLevelGenerator.Instance != null
             && ProceduralLevelGenerator.Instance.IsWithinSafeRoomRadius(transform.position, 30f);
@@ -998,7 +1019,7 @@ public class AnxietyManager : MonoBehaviour
                 demonPos = hit.point + hit.normal * 0.1f;
                 demonNormal = hit.normal;
             }
-            DemonioEntidad.Create(demonPos, demonioPrefab, demonNormal, null);
+            fearSpawnedEntity = DemonioEntidad.Create(demonPos, demonioPrefab, demonNormal, null).gameObject;
             if (AnxietyUI.Instance != null)
                 AnxietyUI.Instance.MostrarNotificacionTrauma("¡ALTA TENSIÓN! Un Demonio ha emergido por tu terror extremo.", new Color(1f, 0.15f, 0.2f));
             Debug.Log("¡Un Demonio ha aparecido por alta tensión / ansiedad extrema!");
@@ -1013,7 +1034,7 @@ public class AnxietyManager : MonoBehaviour
             // Ajustamos al Y de la sala
             spawnPos.y = 0f;
             if (EntityManager.Instance != null)
-                EntityManager.Instance.SpawnEntity(entityPrefabToSpawn, spawnPos, Quaternion.identity, null, currentRoom, false);
+                fearSpawnedEntity = EntityManager.Instance.SpawnEntity(entityPrefabToSpawn, spawnPos, Quaternion.identity, null, currentRoom, false);
             Debug.Log("¡Una entidad ha aparecido a tus espaldas debido al terror extremo!");
         }
     }

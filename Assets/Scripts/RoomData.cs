@@ -63,6 +63,10 @@ public class RoomData : MonoBehaviour
     public List<RoomData> adjacentRooms = new List<RoomData>();
 
     [SerializeField] private Bounds movementBounds;
+    [SerializeField] private Bounds safeBounds;
+    public Bounds SafeBounds => safeBounds.size.sqrMagnitude > 0f ? safeBounds : MovementBounds;
+
+    public void ConfigureSafeBounds(Bounds bounds) { safeBounds = bounds; }
     [SerializeField] private Bounds visualBounds;
     private Renderer[] roomRenderers;
     private Light[] roomLights;

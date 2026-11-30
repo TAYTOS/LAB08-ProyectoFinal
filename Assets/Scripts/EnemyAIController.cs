@@ -180,7 +180,16 @@ public class EnemyAIController : MonoBehaviour
         if (Time.time < nextDecision) return;
         nextDecision = Time.time + 0.15f;
 
-        bool visible = CanSeePlayer();
+        bool playerProtected = SafeRoomProtection.ProtectsPlayer;
+        if (SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat))
+        {
+            SetState(EnemyState.Evade);
+            retreat.y = transform.position.y;
+            steering.SetRouteGoal(retreat);
+            return;
+        }
+
+        bool visible = !playerProtected && CanSeePlayer();
         if (visible && player != null)
         {
             lastKnownPlayerPosition = player.position;
@@ -208,7 +217,7 @@ public class EnemyAIController : MonoBehaviour
             SetState(EnemyState.Chase);
             steering.SetRouteGoal(pursuit.PredictedTargetPosition());
         }
-        else if (anxiety != null && anxiety.IsCritical && Time.time - lastSeenTime < loseTargetTime)
+        else if (!playerProtected && anxiety != null && anxiety.IsCritical && Time.time - lastSeenTime < loseTargetTime)
         {
             SetState(EnemyState.Investigate);
             steering.SetRouteGoal(lastKnownPlayerPosition);

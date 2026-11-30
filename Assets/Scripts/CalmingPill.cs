@@ -45,33 +45,27 @@ public class CalmingPill : MonoBehaviour
         capsule.GetComponent<Collider>().isTrigger = true;
 
         Color mainColor;
-        Color emitColor;
         switch (type)
         {
             case PillType.Meditacion:
                 mainColor = new Color(0.2f, 0.88f, 1f); // Azul-cian
-                emitColor = new Color(0.1f, 0.65f, 0.9f);
                 break;
             case PillType.Relajacion:
                 mainColor = new Color(1f, 0.85f, 0.28f); // Dorado cálido
-                emitColor = new Color(0.85f, 0.65f, 0.1f);
                 break;
             case PillType.Luz:
                 mainColor = new Color(0.88f, 1f, 0.82f); // Blanco-verde luminoso
-                emitColor = new Color(0.95f, 1.35f, 0.9f);
                 break;
             case PillType.Poder:
             default:
                 mainColor = new Color(0.18f, 1f, 0.52f); // Verde energético
-                emitColor = new Color(0.08f, 0.8f, 0.3f);
                 break;
         }
 
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        // El color de cada dosis debe distinguirse incluso en las salas sin luz.
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
         Material material = new Material(shader);
         material.color = mainColor;
-        material.EnableKeyword("_EMISSION");
-        material.SetColor("_EmissionColor", emitColor);
         capsule.GetComponent<Renderer>().sharedMaterial = material;
 
         CalmingPill pill = capsule.AddComponent<CalmingPill>();

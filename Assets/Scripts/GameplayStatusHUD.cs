@@ -408,6 +408,13 @@ public class GameplayStatusHUD : MonoBehaviour
             color = new Color(1f, 0.4f, 0.72f);
             return $"GRAVEDAD ABSOLUTA  ·  {GravityEventManager.GetDisplayName(GravityEventManager.Instance.CurrentOrientation)}";
         }
+        if (SafeRoomProtection.ProtectsPlayer)
+        {
+            color = new Color(0.35f, 0.95f, 0.78f);
+            return power != null && power.IsEmpowered
+                ? $"ZONA SEGURA  ·  Recuperando calma  ·  PODER {Mathf.CeilToInt(power.RemainingTime)} s"
+                : "ZONA SEGURA  ·  Recuperando calma";
+        }
         if (power != null && power.IsEmpowered)
         {
             color = power.CurrentModeColor;
@@ -432,11 +439,6 @@ public class GameplayStatusHUD : MonoBehaviour
         {
             color = new Color(1f, 0.4f, 0.4f);
             return "ANSIEDAD CRÍTICA  ·  Busca una pastilla o una zona segura";
-        }
-        if (anxiety != null && anxiety.currentRoom != null && anxiety.currentRoom.archetype == RoomArchetype.SafeRoom)
-        {
-            color = new Color(0.35f, 0.95f, 0.78f);
-            return "ZONA SEGURA  ·  Recuperando calma";
         }
         return "";
     }

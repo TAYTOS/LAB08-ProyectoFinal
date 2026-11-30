@@ -138,6 +138,7 @@ public class FantasmaCorrompido : MonoBehaviour
     void OnDestroy()
     {
         ActiveCorrupted.Remove(this);
+        foreach (Material material in ghostMaterials) Destroy(material);
         if (malignAuraMat != null) Destroy(malignAuraMat);
     }
 
@@ -150,17 +151,7 @@ public class FantasmaCorrompido : MonoBehaviour
             Renderer r = rends[i];
             if (r == null || r.GetComponentInParent<Canvas>() != null) continue;
             r.enabled = true;
-            Material[] mats = r.materials;
-            for (int m = 0; m < mats.Length; m++)
-            {
-                Material mat = mats[m];
-                if (mat == null) continue;
-                FantasmitaProtector.ConfigureMaterialTransparent(mat);
-                mat.EnableKeyword("_EMISSION");
-                if (mat.HasProperty("_EmissionColor"))
-                    mat.SetColor("_EmissionColor", new Color(0.85f, 0.08f, 0.18f) * 0.6f);
-                ghostMaterials.Add(mat);
-            }
+            FantasmitaProtector.ApplySpectralMaterials(r, new Color(0.93f, 0.28f, 0.34f), ghostMaterials);
         }
 
         if (malignGlowLight == null)
@@ -186,12 +177,7 @@ public class FantasmaCorrompido : MonoBehaviour
             // Compensar la escala del padre para un halo proporcionado alrededor del fantasma
             float invScale = transform.localScale.x > 0.001f ? (1f / transform.localScale.x) : 1f;
             aura.transform.localScale = Vector3.one * (2.6f * invScale);
-            Shader s = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
-            malignAuraMat = new Material(s);
-            FantasmitaProtector.ConfigureMaterialTransparent(malignAuraMat);
-            Color auraCol = new Color(0.32f, 0.02f, 0.14f, 0.18f);
-            if (malignAuraMat.HasProperty("_BaseColor")) malignAuraMat.SetColor("_BaseColor", auraCol);
-            if (malignAuraMat.HasProperty("_Color")) malignAuraMat.color = auraCol;
+            malignAuraMat = FantasmitaProtector.CreateSpectralMaterial(new Color(0.32f, 0.02f, 0.14f, 0.18f));
             aura.GetComponent<Renderer>().sharedMaterial = malignAuraMat;
             malignAuraOrb = aura.transform;
         }
@@ -246,7 +232,7 @@ public class FantasmaCorrompido : MonoBehaviour
         }
 
         // 2. Castigo severo de ansiedad cuanto más cerca esté (y pulso de terror si se pega al jugador)
-        if (dist <= sanityDrainRadius && AnxietyManager.Instance != null)
+        if (!SafeRoomProtection.ProtectsPlayer && dist <= sanityDrainRadius && AnxietyManager.Instance != null)
         {
             float proximityFactor = Mathf.Clamp01(1f - (dist / sanityDrainRadius));
             float drain = Mathf.Lerp(minSanityDrainPerSecond, maxSanityDrainPerSecond, proximityFactor);
@@ -290,7 +276,12 @@ public class FantasmaCorrompido : MonoBehaviour
             }
         }
 
-        if (awayFromProtector.sqrMagnitude > 0.01f)
+        if (SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat))
+        {
+            desiredDir = (retreat - transform.position).normalized;
+            speed = fleeSpeed;
+        }
+        else if (awayFromProtector.sqrMagnitude > 0.01f)
         {
             desiredDir = awayFromProtector.normalized;
             speed = fleeSpeed * 0.9f;
@@ -301,7 +292,7 @@ public class FantasmaCorrompido : MonoBehaviour
             desiredDir = (fleeDirection + upRef * 0.25f).normalized;
             speed = fleeSpeed;
         }
-        else if (dist > playerDetectRadius)
+        else if (dist > playerDetectRadius || SafeRoomProtection.ProtectsPlayer)
         {
             // Jugador lejos: deambular suavemente como un pez a velocidad reducida alrededor de su zona
             float tt = Time.time * 0.28f;

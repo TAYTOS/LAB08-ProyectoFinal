@@ -65,7 +65,7 @@ public class GameIntroductionUI : MonoBehaviour
             "F · LINTERNA",
             "", "F · GRIS: APAGADA · AMARILLO: ENCENDIDA", new Color(1f, 0.78f, 0.30f), TutorialVisual.Flashlight),
         new TutorialStep("Regresa para escapar",
-            "Reúne todos los paneles. Abre M, sigue el marcador cian INICIO y mantén la ansiedad bajo 25% durante 3 s.",
+            "Reúne los paneles y vuelve a INICIO con M. Mantén la ansiedad bajo 25% durante 3 s. " + CampaignProgress.ProceduralTip,
             "M · INICIO CIAN · ANSIEDAD < 25%",
             "25%", "VUELVE A LA SALA DE INICIO", new Color(1f, 0.82f, 0.35f), TutorialVisual.Escape)
     };
@@ -389,7 +389,8 @@ public class FirstGameIntroduction : MonoBehaviour
     IEnumerator Start()
     {
         yield return null;
-        GameIntroductionUI.ShowForFirstGame();
+        if (CampaignProgress.CurrentNumber == 1 && !CampaignProgress.IsReplay)
+            GameIntroductionUI.ShowForFirstGame();
         Destroy(this);
     }
 }

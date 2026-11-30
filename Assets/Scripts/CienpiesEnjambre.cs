@@ -318,6 +318,9 @@ public class CienpiesEnjambre : MonoBehaviour
             }
         }
 
+        if (SafeRoomProtection.TryGetRetreatTarget(transform.position, out Vector3 retreat))
+            cachedSteering = (retreat - transform.position).normalized * fleeSpeed;
+
         // Combinar steering con ondulación orgánica
         Vector3 tangentSteer = Vector3.ProjectOnPlane(cachedSteering, surfaceNormal);
         if (tangentSteer.sqrMagnitude > 0.01f)

@@ -113,6 +113,8 @@ public class MonstruoEntidad : MonoBehaviour
         MonstruoEntidad mon = root.AddComponent<MonstruoEntidad>();
         mon.surfaceNormal = normal;
         mon.footPivotOffset = computedFootOffset;
+        mon.embeddedWalkClip = ProceduralLevelGenerator.Instance != null
+            ? ProceduralLevelGenerator.Instance.monstruoWalkClip : null;
         mon.SetupEmbeddedAnimation();
 
         if (EntityManager.Instance != null)
@@ -226,7 +228,13 @@ public class MonstruoEntidad : MonoBehaviour
         bool hasTarget = false;
         float currentSpeed = moveSpeed;
 
-        if (Time.time < provokedUntil && spc != null)
+        if (SafeRoomProtection.TryGetRetreatTarget(pos, out Vector3 retreat))
+        {
+            moveTarget = retreat;
+            hasTarget = true;
+            currentSpeed = chaseSpeed;
+        }
+        else if (Time.time < provokedUntil && spc != null && !SafeRoomProtection.ProtectsPlayer)
         {
             // Provocado por el jugador: perseguir, atacar y empujar
             moveTarget = spc.transform.position;

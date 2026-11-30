@@ -26,6 +26,7 @@ public class OptionsMenuUI : MonoBehaviour
     private Slider volumeSlider;
     private Text sensitivityValue;
     private Text volumeValue;
+    private Text frameRateValue;
     private static readonly Color PanelColor = new Color(0.075f, 0.085f, 0.105f, 1f);
     private static readonly Color AccentColor = new Color(0.72f, 0.88f, 0.83f, 1f);
 
@@ -56,6 +57,7 @@ public class OptionsMenuUI : MonoBehaviour
         AudioListener.volume = volume;
         instance.volumeSlider.SetValueWithoutNotify(volume);
         instance.RefreshVolume(volume);
+        instance.RefreshFrameRate();
         if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(instance.sensitivitySlider.gameObject);
     }
 
@@ -106,15 +108,21 @@ public class OptionsMenuUI : MonoBehaviour
         if (volumeValue != null) volumeValue.text = Mathf.RoundToInt(value * 100f) + "%";
     }
 
+    void RefreshFrameRate()
+    {
+        int limit = GameSettings.FrameRateLimit;
+        frameRateValue.text = limit > 0 ? $"{limit} FPS  ›" : "Sin límite  ›";
+    }
+
     void Build()
     {
         RectTransform backdrop = CreateRect("Fondo modal", transform, Vector2.zero, Vector2.zero);
         Stretch(backdrop);
         backdrop.gameObject.AddComponent<Image>().color = new Color(0.015f, 0.02f, 0.025f, 0.94f);
-        RectTransform card = CreateRect("Panel de opciones", backdrop, Vector2.zero, new Vector2(640f, 440f));
+        RectTransform card = CreateRect("Panel de opciones", backdrop, Vector2.zero, new Vector2(640f, 490f));
         card.gameObject.AddComponent<Image>().color = PanelColor;
         CreateText(card, "Título", "OPCIONES", new Vector2(0f, 170f), new Vector2(550f, 48f), 30, TextAnchor.MiddleCenter);
-        CreateText(card, "Descripción", "Ajusta la cámara y el sonido a tu ritmo.", new Vector2(0f, 126f), new Vector2(550f, 32f), 18, TextAnchor.MiddleCenter);
+        CreateText(card, "Descripción", "Cámara, sonido y rendimiento", new Vector2(0f, 126f), new Vector2(550f, 32f), 18, TextAnchor.MiddleCenter);
         CreateText(card, "Etiqueta sensibilidad", "Sensibilidad del mouse", new Vector2(-60f, 70f), new Vector2(420f, 30f), 20, TextAnchor.MiddleLeft);
         sensitivityValue = CreateText(card, "Valor sensibilidad", "", new Vector2(235f, 70f), new Vector2(80f, 30f), 20, TextAnchor.MiddleRight);
         sensitivityValue.color = AccentColor;
@@ -132,10 +140,17 @@ public class OptionsMenuUI : MonoBehaviour
             PlayerPrefs.SetFloat(GameSettings.VolumeKey, AudioListener.volume);
             RefreshVolume(AudioListener.volume);
         });
-        CreateText(card, "Aplicación en vivo", "Los cambios se aplican al mover el control y se guardan al cerrar.",
-            new Vector2(0f, -125f), new Vector2(560f, 30f), 14, TextAnchor.MiddleCenter);
-        CreateButton(card, "ResetSensitivityButton", "Restablecer sensibilidad", new Vector2(-135f, -178f), new Vector2(265f, 44f), ResetSensitivity);
-        CreateButton(card, "CloseOptionsButton", "Cerrar", new Vector2(145f, -178f), new Vector2(230f, 44f), Close);
+        CreateText(card, "Etiqueta FPS", "Límite de FPS",
+            new Vector2(-60f, -137f), new Vector2(420f, 30f), 20, TextAnchor.MiddleLeft);
+        Button fpsButton = CreateButton(card, "FrameRateButton", "", new Vector2(180f, -137f),
+            new Vector2(180f, 40f), () =>
+            {
+                GameSettings.CycleFrameRateLimit();
+                RefreshFrameRate();
+            });
+        frameRateValue = fpsButton.GetComponentInChildren<Text>();
+        CreateButton(card, "ResetSensitivityButton", "Restablecer sensibilidad", new Vector2(-135f, -202f), new Vector2(265f, 44f), ResetSensitivity);
+        CreateButton(card, "CloseOptionsButton", "Cerrar", new Vector2(145f, -202f), new Vector2(230f, 44f), Close);
     }
 
     public static Canvas CreateCanvas(string objectName, int sortingOrder)

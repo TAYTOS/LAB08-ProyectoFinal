@@ -159,7 +159,7 @@ public class DynamicLevelRenderer : MonoBehaviour
         RefreshVisibility();
     }
 
-    void Update()
+    void LateUpdate()
     {
         timer += Time.deltaTime;
         if (timer >= updateInterval)
@@ -281,6 +281,10 @@ public class DynamicLevelRenderer : MonoBehaviour
 
         // 4. Proximidad de seguridad (core radius), Visibilidad entre Capas y Frustum Culling
         float maxDistSq = maxRenderDistance * maxRenderDistance;
+        // Mantener las superficies que aún pueden verse antes del final de la niebla.
+        float stableDistance = enableBackroomsFog ? Mathf.Min(maxRenderDistance, fogEndDistance + 5f) : maxRenderDistance;
+        float stableDistSq = stableDistance * stableDistance;
+        Vector3 viewPosition = mainCamera != null ? mainCamera.transform.position : playerPos;
         float coreRadiusSq = coreProximityRadius * coreProximityRadius;
         float interLayerRadiusSq = interLayerProximityRadius * interLayerProximityRadius;
 
@@ -314,8 +318,15 @@ public class DynamicLevelRenderer : MonoBehaviour
                 continue;
             }
 
-            // Si está dentro de la distancia máxima de renderizado
-            if (distSq <= maxDistSq)
+            float surfaceDistSq = r.VisualBounds.SqrDistance(viewPosition);
+            if (surfaceDistSq <= stableDistSq)
+            {
+                roomsToShow.Add(r);
+                continue;
+            }
+
+            // Solo se usa la dirección de cámara fuera de la franja visible estable.
+            if (surfaceDistSq <= maxDistSq)
             {
                 if (hasFrustum)
                 {

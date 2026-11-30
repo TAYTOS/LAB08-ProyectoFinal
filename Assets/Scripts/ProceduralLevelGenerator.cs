@@ -38,9 +38,7 @@ public class LevelProgressionSettings
     public int keynotesIncreasePerLevel = 1;
     [Tooltip("Cuántos enemigos extra se añaden por cada nivel extra después del 1")]
     public int enemiesIncreasePerLevel = 1;
-    [Header("Límites del Juego")]
-    [Tooltip("El nivel máximo que se puede jugar. Al pasarlo, se termina el juego.")]
-    public int maxLevel = 3;
+
 }
 
 [System.Serializable]
@@ -223,6 +221,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Tooltip("Prefab/modelo para el Demonio (mounstro_caminar.fbx).")]
     public GameObject demonioCaminarPrefab;
     public GameObject gatitoTetricoPrefab;
+    public AnimationClip demonioWalkClip;
+    public AnimationClip monstruoWalkClip;
 
     [Header("Arquitectura 3D (Rampas, Puentes, Plataformas y Desfiladeros)")]
     [Tooltip("Activa la generación procedural de habitaciones con desniveles, desfiladeros, puentes, plataformas elevadas y rampas.")]
@@ -264,6 +264,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
     public bool usarGeneracion3DIsotropica = true;
     [Tooltip("Tamaño del cubo voxel 3D (en celdas por eje X, Y, Z).")]
     public int isoGridSize = 34;
+    private int CampaignIsoGridSize => Mathf.Clamp(isoGridSize + currentLevel * 2, 26, 44);
     [Tooltip("Activa la generación 3D volumétrica por capas (fallback si isotrópica está desactivada).")]
     public bool usarGeneracion3DVolumetrica = true;
     [Tooltip("Probabilidad (0 a 1) de que una sala se genere rotada en una de las otras 5 orientaciones (de cabeza, izquierda, derecha, frente, detrás) manteniendo sus puertas conectadas.")]
@@ -387,6 +388,55 @@ public class ProceduralLevelGenerator : MonoBehaviour
         return false;
     }
 
+    public bool TryGetStartRoomData(out RoomData roomData)
+    {
+        roomData = null;
+        if (startRoom == null || leafNodes == null || allRoomData == null) return false;
+
+        int startIndex = leafNodes.IndexOf(startRoom);
+        if (startIndex < 0 || startIndex >= allRoomData.Count) return false;
+
+        roomData = allRoomData[startIndex];
+        return roomData != null;
+    }
+
+    public bool TryGetNextRoomTowardStart(RoomData currentRoom, out RoomData nextRoom)
+    {
+        nextRoom = null;
+        if (currentRoom == null || !TryGetStartRoomData(out RoomData startData) || currentRoom == startData)
+            return false;
+
+        Queue<RoomData> roomsToVisit = new Queue<RoomData>();
+        Dictionary<RoomData, RoomData> previousRoom = new Dictionary<RoomData, RoomData>();
+        roomsToVisit.Enqueue(startData);
+        previousRoom[startData] = null;
+
+        while (roomsToVisit.Count > 0)
+        {
+            RoomData room = roomsToVisit.Dequeue();
+            if (room == currentRoom) break;
+            if (room.adjacentRooms == null) continue;
+
+            for (int i = 0; i < room.adjacentRooms.Count; i++)
+            {
+                RoomData adjacent = room.adjacentRooms[i];
+                if (adjacent == null || previousRoom.ContainsKey(adjacent)) continue;
+                previousRoom[adjacent] = room;
+                roomsToVisit.Enqueue(adjacent);
+            }
+        }
+
+        if (!previousRoom.ContainsKey(currentRoom)) return false;
+
+        RoomData step = currentRoom;
+        while (previousRoom[step] != null && previousRoom[step] != startData)
+            step = previousRoom[step];
+
+        if (previousRoom[step] != startData) return false;
+        nextRoom = step;
+        return true;
+    }
+
     public static ProceduralLevelGenerator Instance;
     
     [Header("Progresión del Juego")]
@@ -485,11 +535,11 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     void ConfigurarDificultadNivel()
     {
-        Debug.Log("Iniciando Nivel " + currentLevel);
+        Debug.Log($"Iniciando nivel {CampaignProgress.CurrentNumber} de {CampaignProgress.LevelCount}");
         
         if (currentLevel == 0)
         {
-            // Nivel 0 (Tutorial/Introducción)
+            // El primer nivel introduce la exploración con un panel.
             mapWidth = progressionSettings.level0MapWidth;
             mapDepth = progressionSettings.level0MapDepth;
             numberOfKeynotes = progressionSettings.level0Keynotes;
@@ -497,7 +547,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
         else
         {
-            // Nivel 1 en adelante (Niveles reales)
+            // Nivel 2 en adelante
             int levelScale = (currentLevel - 1);
             
             mapWidth = progressionSettings.baseMapWidth + (levelScale * progressionSettings.mapSizeIncreasePerLevel);
@@ -595,7 +645,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         // Asegurar lienzo suficiente en modo 3D
         if (usarGeneracion3DIsotropica)
         {
-            int sz = Mathf.Clamp(isoGridSize, 26, 44);
+            int sz = CampaignIsoGridSize;
             mapWidth = sz;
             mapDepth = sz;
             cellSize = Mathf.Max(cellSize, 2.5f);
@@ -769,13 +819,15 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
         
         // 7. --- SPAWN GLOBAL DE ENTIDADES AL FINALIZAR EL NIVEL ---
-        if (spawnLegacyEntities)
+        if (spawnLegacyEntities && CampaignProgress.Includes(CampaignProgress.DemonLevel))
         {
             SpawnGlobalEntities();
             SpawnManiquiLuminoso();
         }
         SpawnCalmingPills();
         SpawnSpecialEntities3D();
+        if (WorldEventsManager.Instance != null)
+            WorldEventsManager.Instance.SpawnLevelHunters(allRoomData.ToArray(), levelParent.transform);
         // Nota: Los ciempiés ahora forman parte del pool global de entidades vivas del nivel (enemyPrefabs / EntityManager)
     }
 
@@ -1039,7 +1091,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
 
         // 1. Fantasmitas Protectores (2-3) en habitaciones con alta densidad de objetos (fuera de 50m de salas seguras)
-        int protectorCount = Mathf.Min(Mathf.Max(1, highClutterRooms.Count), 3);
+        int protectorCount = CampaignProgress.Includes(CampaignProgress.GhostLevel) ? Mathf.Min(highClutterRooms.Count, 2) : 0;
         int protectorSpawned = 0;
         for (int i = 0; i < highClutterRooms.Count && protectorSpawned < protectorCount; i++)
         {
@@ -1052,7 +1104,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
         // 1b. Fantasmitas Protectores guardianes y guías de las Hadas en Habitaciones Seguras (hasta 2)
         int safeGuardians = 0;
-        for (int i = 0; i < leafNodes.Count && safeGuardians < 2; i++)
+        for (int i = 0; CampaignProgress.Includes(CampaignProgress.GhostLevel) && i < leafNodes.Count && safeGuardians < 2; i++)
         {
             BSPNode n = leafNodes[i];
             if (n == null || n.archetype != RoomArchetype.SafeRoom) continue;
@@ -1066,12 +1118,17 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
         // 2. Fantasmas Corrompidos (boo-but-scary) en las salas con MENOR densidad lumínica (fuera de 20m de salas seguras)
         List<BSPNode> lowestLightRooms = new List<BSPNode>();
+        List<BSPNode> photonFallback = new List<BSPNode>();
         for (int i = 0; i < leafNodes.Count; i++)
         {
             BSPNode n = leafNodes[i];
             if (n == null || n == startRoom || n.archetype == RoomArchetype.SafeRoom) continue;
             Vector3 cPos = new Vector3(n.room.center.x * cellSize, n.floorElevation + n.roomHeight * 0.5f, n.room.center.y * cellSize);
-            if (IsWithinSafeRoomRadius(cPos, 30f)) continue;
+            if (IsWithinSafeRoomRadius(cPos, 30f))
+            {
+                photonFallback.Add(n);
+                continue;
+            }
             lowestLightRooms.Add(n);
         }
 
@@ -1087,7 +1144,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             return (a.room.width * a.room.height).CompareTo(b.room.width * b.room.height);
         });
 
-        int corruptedCount = Mathf.Min(lowestLightRooms.Count, currentLevel > 0 ? 3 : 2);
+        int corruptedCount = CampaignProgress.Includes(CampaignProgress.GhostLevel)
+            ? Mathf.Min(lowestLightRooms.Count, CampaignProgress.Includes(CampaignProgress.MannequinLevel) ? 2 : 1) : 0;
         for (int i = 0; i < corruptedCount; i++)
         {
             BSPNode n = lowestLightRooms[i];
@@ -1096,10 +1154,11 @@ public class ProceduralLevelGenerator : MonoBehaviour
         }
 
         // 3. Fotones de Oscuridad en las salas con menor densidad lumínica (fuera de 20m de salas seguras)
-        int fotonCount = Mathf.Min(lowestLightRooms.Count, 3);
+        List<BSPNode> photonRooms = lowestLightRooms.Count > 0 ? lowestLightRooms : photonFallback;
+        int fotonCount = Mathf.Min(photonRooms.Count, 1 + currentLevel / 2);
         for (int i = 0; i < fotonCount; i++)
         {
-            BSPNode n = lowestLightRooms[i];
+            BSPNode n = photonRooms[i];
             Vector3 pos = new Vector3(n.room.center.x * cellSize, n.floorElevation + n.roomHeight * 0.5f, n.room.center.y * cellSize);
             FotonDeOscuridad.Create(pos, levelParent.transform);
         }
@@ -1120,7 +1179,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             cienpiesRooms.Add(n);
         }
 
-        int maxColonies = Mathf.Min(cienpiesRooms.Count, 3);
+        int maxColonies = CampaignProgress.Includes(CampaignProgress.SwarmLevel)
+            ? Mathf.Min(cienpiesRooms.Count, CampaignProgress.Includes(CampaignProgress.MonsterLevel) ? 2 : 1) : 0;
         for (int i = 0; i < maxColonies; i++)
         {
             BSPNode n = cienpiesRooms[i];
@@ -1142,7 +1202,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
             maniquiPool.Add(n);
         }
 
-        int maniquiTarget = Mathf.Min(maniquiPool.Count, 5);
+        int maniquiTarget = CampaignProgress.Includes(CampaignProgress.MannequinLevel)
+            ? Mathf.Min(maniquiPool.Count, CampaignProgress.CurrentNumber - CampaignProgress.MannequinLevel + 1) : 0;
         for (int i = 0; i < maniquiTarget; i++)
         {
             int pick = Random.Range(0, maniquiPool.Count);
@@ -1216,7 +1277,8 @@ public class ProceduralLevelGenerator : MonoBehaviour
                 catPool.Add(fallbackCatPool[f]);
         }
 
-        int catTarget = Mathf.Min(catPool.Count, Random.Range(4, 7));
+        int catTarget = CampaignProgress.Includes(CampaignProgress.MonsterLevel)
+            ? Mathf.Min(catPool.Count, CampaignProgress.CurrentNumber - CampaignProgress.MonsterLevel + 1) : 0;
         for (int i = 0; i < catTarget; i++)
         {
             BSPNode n = catPool[i];
@@ -2412,7 +2474,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     void GenerarLaberinto3DIsotropico()
     {
-        int sz = Mathf.Clamp(isoGridSize, 26, 44);
+        int sz = CampaignIsoGridSize;
         isoSizeX = sz;
         isoSizeY = sz;
         isoSizeZ = sz;
@@ -5730,7 +5792,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             RoomEntityManager population = roomTrigger.AddComponent<RoomEntityManager>();
             population.possibleEnemies = enemyPrefabs;
             population.maxEnemiesInRoom = enemiesPerRoom;
-            population.allowSpawn = spawnLegacyEntities && roomEntitiesEnabled && currentLevel > 0
+            population.allowSpawn = spawnLegacyEntities && roomEntitiesEnabled && CampaignProgress.Includes(CampaignProgress.DemonLevel)
                 && leafNodes[i] != endRoom && rd.archetype != RoomArchetype.SafeRoom
                 && !IsWithinSafeRoomRadius(rd.FloorCenter, 30f);
             
@@ -5760,7 +5822,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
             // Delimitar visualmente el perímetro exacto de todo cuarto seguro, plataforma cuadrada sólida y grupo de 5-8 Hadas Madrinas
             if (rd.archetype == RoomArchetype.SafeRoom)
             {
-                DelimitarPerimetroCuartoSeguro(leafNodes[i]);
+                DelimitarPerimetroCuartoSeguro(leafNodes[i], rd);
                 if (leafNodes[i] != startRoom)
                 {
                     MarkRoomSpecial(leafNodes[i], "SAFE PLATFORM", safeZoneColor);
@@ -6680,7 +6742,7 @@ public class ProceduralLevelGenerator : MonoBehaviour
 
     private Material safePerimeterMaterial;
 
-    void DelimitarPerimetroCuartoSeguro(BSPNode node)
+    void DelimitarPerimetroCuartoSeguro(BSPNode node, RoomData roomData)
     {
         if (node == null) return;
         if (safePerimeterMaterial == null)
@@ -6702,6 +6764,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
         float spanZ = Mathf.Max(0.5f, maxZ - minZ);
         float spanY = Mathf.Max(1.0f, node.roomHeight - 0.24f);
         Vector3 roomCenter = new Vector3((minX + maxX) * 0.5f, node.floorElevation + node.roomHeight * 0.5f, (minZ + maxZ) * 0.5f);
+
+        // Usar el mismo volumen para el perímetro que ve el jugador y para la protección.
+        roomData.ConfigureSafeBounds(new Bounds(roomCenter, new Vector3(spanX, node.roomHeight, spanZ)));
 
         // Orientar el perímetro y las 4 balizas sobre el SUELO REAL según node.roomOrientation
         Vector3 grav = GravityEventManager.GetGravityVector(node.roomOrientation).normalized;
@@ -6778,14 +6843,9 @@ public class ProceduralLevelGenerator : MonoBehaviour
         
         if (label == "START ZONE")
         {
-            // Trigger de retorno y escape al inicio cubriendo todo el dominio de la sala segura
-            GameObject triggerObj = new GameObject("StartZoneEscapeVolume");
-            triggerObj.transform.SetParent(chunkParent, false);
-            triggerObj.transform.position = roomMid;
-            BoxCollider trigger = triggerObj.AddComponent<BoxCollider>();
-            trigger.isTrigger = true;
-            trigger.size = new Vector3(r.width * cellSize, node.roomHeight + 2f, r.height * cellSize);
-            StartZoneEscapeTrigger escapeCtrl = triggerObj.AddComponent<StartZoneEscapeTrigger>();
+            GameObject escapeState = new GameObject("StartZoneEscapeState");
+            escapeState.transform.SetParent(chunkParent, false);
+            StartZoneEscapeTrigger escapeCtrl = escapeState.AddComponent<StartZoneEscapeTrigger>();
             escapeCtrl.visualMarker = marker.transform;
         }
     }
@@ -7031,78 +7091,6 @@ public class ProceduralLevelGenerator : MonoBehaviour
         int l = Mathf.Clamp(layer, 0, gridPorLayer.GetLength(0) - 1);
         if (x < 0 || x >= mapWidth || z < 0 || z >= mapDepth) return CellType.Empty;
         return gridPorLayer[l, x, z];
-    }
-
-    public bool TryGetStartRoomData(out RoomData startRoomData)
-    {
-        startRoomData = null;
-        if (startRoom == null || allRoomData == null) return false;
-        for (int i = 0; i < allRoomData.Count; i++)
-        {
-            RoomData rd = allRoomData[i];
-            if (rd != null && rd.geometryContainer == startRoom.geometryContainer)
-            {
-                startRoomData = rd;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public bool TryGetNextRoomTowardStart(RoomData fromRoom, out RoomData nextRoom)
-    {
-        nextRoom = null;
-        if (fromRoom == null || startRoom == null || leafNodes == null || allRoomData == null) return false;
-
-        BSPNode fromNode = null;
-        for (int i = 0; i < leafNodes.Count; i++)
-        {
-            if (leafNodes[i] != null && leafNodes[i].geometryContainer == fromRoom.geometryContainer)
-            {
-                fromNode = leafNodes[i];
-                break;
-            }
-        }
-        if (fromNode == null || fromNode == startRoom) return false;
-
-        // BFS desde startRoom hasta fromNode para encontrar el paso más corto de regreso
-        Dictionary<BSPNode, BSPNode> cameFrom = new Dictionary<BSPNode, BSPNode>();
-        Queue<BSPNode> q = new Queue<BSPNode>();
-        cameFrom[startRoom] = null;
-        q.Enqueue(startRoom);
-        bool useIso = usarGeneracion3DIsotropica && voxelGrid != null;
-
-        while (q.Count > 0)
-        {
-            BSPNode cur = q.Dequeue();
-            if (cur == fromNode) break;
-
-            for (int i = 0; i < leafNodes.Count; i++)
-            {
-                BSPNode other = leafNodes[i];
-                if (other == null || cameFrom.ContainsKey(other)) continue;
-                bool connected = useIso && cur.hasRoom3D && other.hasRoom3D
-                    ? HasDoorBetween3D(cur, other)
-                    : (cur.treeChildren.Contains(other) || other.treeChildren.Contains(cur));
-                if (connected)
-                {
-                    cameFrom[other] = cur;
-                    q.Enqueue(other);
-                }
-            }
-        }
-
-        if (!cameFrom.TryGetValue(fromNode, out BSPNode nextNode) || nextNode == null) return false;
-        for (int i = 0; i < allRoomData.Count; i++)
-        {
-            RoomData rd = allRoomData[i];
-            if (rd != null && rd.geometryContainer == nextNode.geometryContainer)
-            {
-                nextRoom = rd;
-                return true;
-            }
-        }
-        return false;
     }
 
     /// <summary>
@@ -7353,7 +7341,7 @@ public class StartZoneEscapeTrigger : MonoBehaviour
 
     private Renderer markerRenderer;
     private MaterialPropertyBlock propBlock;
-    private int playerColliderCount;
+
 
     void Start()
     {
@@ -7390,10 +7378,9 @@ public class StartZoneEscapeTrigger : MonoBehaviour
             visualMarker.localScale = Vector3.Lerp(new Vector3(2.5f, 0.05f, 2.5f), new Vector3(3.2f, 0.08f, 3.2f), pingPong);
         }
 
-        // Verificar si el jugador está dentro del dominio seguro (por trigger o por AnxietyManager.currentRoom)
-        bool inSafeRoom = playerColliderCount > 0
-            || (AnxietyManager.Instance != null && AnxietyManager.Instance.currentRoom != null
-                && AnxietyManager.Instance.currentRoom.archetype == RoomArchetype.SafeRoom);
+        var generator = ProceduralLevelGenerator.Instance;
+        bool inSafeRoom = generator != null && generator.TryGetStartRoomData(out RoomData start)
+            && start == SafeRoomProtection.PlayerRoom;
         IsPlayerInside = inSafeRoom;
 
         if (!canEscape || !inSafeRoom)
@@ -7425,18 +7412,5 @@ public class StartZoneEscapeTrigger : MonoBehaviour
         }
     }
 
-    bool IsPlayer(Collider other)
-    {
-        return !other.isTrigger && (other.CompareTag("Player") || other.name.Contains("Player") || other.name.Contains("Jugador"));
-    }
 
-    private void OnTriggerEnter(Collider other)
-    {
-        if (IsPlayer(other)) playerColliderCount++;
-    }
-
-    private void OnTriggerExit(Collider other)
-    {
-        if (IsPlayer(other)) playerColliderCount = Mathf.Max(0, playerColliderCount - 1);
-    }
 }

@@ -1,12 +1,25 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using TMPro;
 
 public class MainMenu : MonoBehaviour
 {
+    GameObject levelMenu;
+    GameObject previousSelection;
+
+    void Update()
+    {
+        if (levelMenu != null && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+            CloseLevelMenu();
+    }
     void Awake()
     {
+        if (!Application.isEditor && !Application.isBatchMode)
+            Screen.fullScreenMode = FullScreenMode.FullScreenWindow;
+
         GameSettings.Load();
         AudioListener.volume = Mathf.Clamp01(PlayerPrefs.GetFloat(GameSettings.VolumeKey, 1f));
         Time.timeScale = 1f;
@@ -86,7 +99,9 @@ public class MainMenu : MonoBehaviour
         start.onClick = new Button.ButtonClickedEvent(); start.onClick.AddListener(LoadDemoScene);
         exit.onClick = new Button.ButtonClickedEvent(); exit.onClick.AddListener(QuitGame);
         Button[] buttons = { start, options, help, credits, exit };
-        string[] labels = { "Jugar", "Opciones", "Cómo jugar", "Créditos", "Salir" };
+        string playLabel = CampaignProgress.CanSelectLevels ? "Seleccionar nivel"
+            : CampaignProgress.CompletedLevels > 0 ? $"Continuar · Nivel {CampaignProgress.ResumeIndex + 1}" : "Jugar";
+        string[] labels = { playLabel, "Opciones", "Cómo jugar", "Créditos", "Salir" };
         for (int i = 0; i < buttons.Length; i++)
         {
             RectTransform rect = buttons[i].GetComponent<RectTransform>();
@@ -133,6 +148,55 @@ public class MainMenu : MonoBehaviour
         Time.timeScale = 1f;
         SceneManager.LoadScene(sceneName);
     }
-    public void LoadDemoScene() { LoadScene("GameScene"); }
+    public void LoadDemoScene()
+    {
+        if (CampaignProgress.CanSelectLevels)
+        {
+            ShowLevelMenu();
+            return;
+        }
+
+        CampaignProgress.Resume();
+        LoadScene("GameScene");
+    }
+
+    void ShowLevelMenu()
+    {
+        if (!CampaignProgress.CanSelectLevels || levelMenu != null) return;
+        previousSelection = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+        Canvas canvas = OptionsMenuUI.CreateCanvas("Selección de nivel", 3000);
+        levelMenu = canvas.gameObject;
+        RectTransform backdrop = OptionsMenuUI.CreateRect("Fondo", canvas.transform, Vector2.zero, Vector2.zero);
+        OptionsMenuUI.Stretch(backdrop);
+        backdrop.gameObject.AddComponent<Image>().color = new Color(0.015f, 0.02f, 0.025f, 0.96f);
+        RectTransform card = OptionsMenuUI.CreateRect("Niveles", backdrop, Vector2.zero, new Vector2(820f, 442f));
+        card.gameObject.AddComponent<Image>().color = new Color(0.055f, 0.09f, 0.105f, 1f);
+        OptionsMenuUI.CreateText(card, "Título", "Seleccionar nivel", new Vector2(0f, 172f),
+            new Vector2(700f, 42f), 32, TextAnchor.MiddleCenter).fontStyle = FontStyle.Bold;
+        OptionsMenuUI.CreateText(card, "Consejo", CampaignProgress.ProceduralTip, new Vector2(0f, 125f),
+            new Vector2(720f, 44f), 17, TextAnchor.MiddleCenter);
+
+        Button first = null;
+        for (int i = 0; i < CampaignProgress.LevelCount; i++)
+        {
+            int levelIndex = i;
+            string label = $"Nivel {i + 1}\n{CampaignProgress.Introduction(i)}";
+            var button = OptionsMenuUI.CreateButton(card, $"Nivel {i + 1}", label,
+                new Vector2((i % 2 == 0 ? -1 : 1) * 188f, 65f - (i / 2) * 72f), new Vector2(350f, 60f),
+                () => { if (CampaignProgress.TryReplay(levelIndex)) LoadScene("GameScene"); });
+            if (first == null) first = button;
+        }
+
+        OptionsMenuUI.CreateButton(card, "Volver", "Volver", new Vector2(0f, -169f), new Vector2(240f, 42f), CloseLevelMenu);
+        if (EventSystem.current != null && first != null) EventSystem.current.SetSelectedGameObject(first.gameObject);
+    }
+
+    void CloseLevelMenu()
+    {
+        if (levelMenu == null) return;
+        Destroy(levelMenu);
+        levelMenu = null;
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(previousSelection);
+    }
     public void QuitGame() { GameSettings.Save(); Application.Quit(); }
 }

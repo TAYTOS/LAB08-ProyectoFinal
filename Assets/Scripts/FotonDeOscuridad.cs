@@ -134,7 +134,11 @@ public class FotonDeOscuridad : MonoBehaviour
 
         // 3. Calcular evasión de TODAS las entidades (incluyendo otros Fotones) y de fuentes de luz
         Vector3 steer = Vector3.zero;
-        if (isExtinguished)
+        if (SafeRoomProtection.TryGetRetreatTarget(pos, out Vector3 retreat))
+        {
+            steer = (retreat - pos).normalized * fleeSpeed;
+        }
+        else if (isExtinguished)
         {
             steer += fleeDir * fleeSpeed * 2.2f;
         }

@@ -81,6 +81,7 @@ public class SimplePlayerController : MonoBehaviour
 
     public void ApplyExternalPush(Vector3 pushVelocity)
     {
+        if (SafeRoomProtection.ProtectsPlayer) return;
         velocity += pushVelocity;
         if (controller != null && controller.enabled)
         {
