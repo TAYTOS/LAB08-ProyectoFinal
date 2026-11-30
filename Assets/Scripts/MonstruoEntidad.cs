@@ -148,16 +148,24 @@ public class MonstruoEntidad : MonoBehaviour
     {
         AnimationClip clip = embeddedWalkClip;
         Avatar embeddedAvatar = null;
-#if UNITY_EDITOR
-        Object[] subAssets = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("Assets/Models/scary-monster/source/Horror_Tale_3_Tom.fbx");
-        if (subAssets != null)
+        if (ProceduralLevelGenerator.Instance != null)
         {
-            for (int i = 0; i < subAssets.Length; i++)
+            if (clip == null) clip = ProceduralLevelGenerator.Instance.monstruoWalkClip;
+            if (embeddedAvatar == null) embeddedAvatar = ProceduralLevelGenerator.Instance.monstruoAvatar;
+        }
+#if UNITY_EDITOR
+        if (clip == null || embeddedAvatar == null)
+        {
+            Object[] subAssets = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("Assets/Models/scary-monster/source/Horror_Tale_3_Tom.fbx");
+            if (subAssets != null)
             {
-                if (clip == null && subAssets[i] is AnimationClip ac && !ac.name.StartsWith("__preview__"))
-                    clip = ac;
-                else if (embeddedAvatar == null && subAssets[i] is Avatar av)
-                    embeddedAvatar = av;
+                for (int i = 0; i < subAssets.Length; i++)
+                {
+                    if (clip == null && subAssets[i] is AnimationClip ac && !ac.name.StartsWith("__preview__"))
+                        clip = ac;
+                    else if (embeddedAvatar == null && subAssets[i] is Avatar av)
+                        embeddedAvatar = av;
+                }
             }
         }
 #endif

@@ -223,6 +223,13 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Tooltip("Prefab/modelo para el Demonio (mounstro_caminar.fbx).")]
     public GameObject demonioCaminarPrefab;
     public GameObject gatitoTetricoPrefab;
+    [Header("Animaciones y Shaders Empaquetados para Build")]
+    public AnimationClip demonioWalkClip;
+    public Avatar demonioAvatar;
+    public AnimationClip monstruoWalkClip;
+    public Avatar monstruoAvatar;
+    public Shader urpLitShaderRef;
+    public Shader urpUnlitShaderRef;
 
     [Header("Arquitectura 3D (Rampas, Puentes, Plataformas y Desfiladeros)")]
     [Tooltip("Activa la generación procedural de habitaciones con desniveles, desfiladeros, puentes, plataformas elevadas y rampas.")]
@@ -385,6 +392,55 @@ public class ProceduralLevelGenerator : MonoBehaviour
         gx = 0;
         gz = 0;
         return false;
+    }
+
+    public bool TryGetStartRoomData(out RoomData roomData)
+    {
+        roomData = null;
+        if (startRoom == null || leafNodes == null || allRoomData == null) return false;
+
+        int startIndex = leafNodes.IndexOf(startRoom);
+        if (startIndex < 0 || startIndex >= allRoomData.Count) return false;
+
+        roomData = allRoomData[startIndex];
+        return roomData != null;
+    }
+
+    public bool TryGetNextRoomTowardStart(RoomData currentRoom, out RoomData nextRoom)
+    {
+        nextRoom = null;
+        if (currentRoom == null || !TryGetStartRoomData(out RoomData startData) || currentRoom == startData)
+            return false;
+
+        Queue<RoomData> roomsToVisit = new Queue<RoomData>();
+        Dictionary<RoomData, RoomData> previousRoom = new Dictionary<RoomData, RoomData>();
+        roomsToVisit.Enqueue(startData);
+        previousRoom[startData] = null;
+
+        while (roomsToVisit.Count > 0)
+        {
+            RoomData room = roomsToVisit.Dequeue();
+            if (room == currentRoom) break;
+            if (room.adjacentRooms == null) continue;
+
+            for (int i = 0; i < room.adjacentRooms.Count; i++)
+            {
+                RoomData adjacent = room.adjacentRooms[i];
+                if (adjacent == null || previousRoom.ContainsKey(adjacent)) continue;
+                previousRoom[adjacent] = room;
+                roomsToVisit.Enqueue(adjacent);
+            }
+        }
+
+        if (!previousRoom.ContainsKey(currentRoom)) return false;
+
+        RoomData step = currentRoom;
+        while (previousRoom[step] != null && previousRoom[step] != startData)
+            step = previousRoom[step];
+
+        if (previousRoom[step] != startData) return false;
+        nextRoom = step;
+        return true;
     }
 
     public static ProceduralLevelGenerator Instance;
