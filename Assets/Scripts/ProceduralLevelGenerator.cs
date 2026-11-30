@@ -221,8 +221,13 @@ public class ProceduralLevelGenerator : MonoBehaviour
     [Tooltip("Prefab/modelo para el Demonio (mounstro_caminar.fbx).")]
     public GameObject demonioCaminarPrefab;
     public GameObject gatitoTetricoPrefab;
+    [Header("Animaciones y Shaders Empaquetados para Build")]
     public AnimationClip demonioWalkClip;
+    public Avatar demonioAvatar;
     public AnimationClip monstruoWalkClip;
+    public Avatar monstruoAvatar;
+    public Shader urpLitShaderRef;
+    public Shader urpUnlitShaderRef;
 
     [Header("Arquitectura 3D (Rampas, Puentes, Plataformas y Desfiladeros)")]
     [Tooltip("Activa la generación procedural de habitaciones con desniveles, desfiladeros, puentes, plataformas elevadas y rampas.")]

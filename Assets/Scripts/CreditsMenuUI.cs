@@ -32,8 +32,11 @@ public class CreditsMenuUI : MonoBehaviour
         "Luigi Doll HD — Jared64, Sketchfab, CC BY.\n" +
         "Hairy Monster Centipede Coming Back — Thor5ten, Sketchfab.\n" +
         "Otros modelos: fuente y licencia pendientes en el proyecto.\n\n" +
+        "LICENCIA DEL JUEGO Y CÓDIGO\n" +
+        "© 2026 — Creative Commons CC BY-NC-ND 4.0 · Todos los derechos reservados.\n" +
+        "Prohibida su distribución, modificación, adaptación y explotación comercial sin autorización.\n" +
         "La licencia del proyecto solo cubre el contenido original del equipo. Los recursos y herramientas de terceros conservan sus propias licencias.\n\n" +
-        "Consulta LICENSE y THIRD_PARTY_CREDITS.md para leer los términos de distribución y las atribuciones.";
+        "Licencia completa en LICENSE · Lista de fuentes en Assets/THIRD_PARTY_CREDITS.md.";
 
     public static void Show()
     {

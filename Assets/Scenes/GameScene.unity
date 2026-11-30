@@ -3232,7 +3232,11 @@ MonoBehaviour:
   demonioCaminarPrefab: {fileID: 919132149155446097, guid: bc473cfbe768d744bbd18dff8e0b34a8, type: 3}
   gatitoTetricoPrefab: {fileID: 2706799682320172140, guid: b01a620eebe73ad4eb505ef096d98347, type: 3}
   demonioWalkClip: {fileID: -623603649343465320, guid: bc473cfbe768d744bbd18dff8e0b34a8, type: 3}
+  demonioAvatar: {fileID: 9000000, guid: bc473cfbe768d744bbd18dff8e0b34a8, type: 3}
   monstruoWalkClip: {fileID: -203655887218126122, guid: 34a08931876b8ae4d822ba99741a8b23, type: 3}
+  monstruoAvatar: {fileID: 9000000, guid: 34a08931876b8ae4d822ba99741a8b23, type: 3}
+  urpLitShaderRef: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
+  urpUnlitShaderRef: {fileID: 4800000, guid: 650dd9526735d5b46b79224bc6e94025, type: 3}
   generarArquitectura3D: 1
   probabilidadHabitacion3D: 0.85
   minimoHabitaciones3D: 2
